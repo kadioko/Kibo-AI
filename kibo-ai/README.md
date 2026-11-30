@@ -104,18 +104,23 @@ Create screen → POST /api/generations → validate (zod) → rate limit →
 ### Cost tracking
 
 Create estimates use the selected model, resolution, duration, input mode, and
-output count against the public Higgsfield catalog snapshot in
-`src/lib/models/registry.ts`. The quote is locked in `estimated_cost` when the
-request is submitted. Successful completion records that locked amount in
-`actual_cost`, usage reporting, and the applicable credit ledger; failed or
-cancelled requests show **Not charged**. Higgsfield completion status does not
-include an account invoice amount, so account discounts or later provider
-adjustments can differ from Kibo's final recorded cost. Project cards show both
-the non-failed estimated total and the completed final total.
+output count against the pricing snapshot in `src/lib/models/registry.ts`.
+The quote is locked in `estimated_cost` when a request is submitted. Successful
+completion stores that same quote in the legacy `actual_cost` field, usage
+reporting, and the applicable Kibo credit ledger; failed or cancelled requests
+show **Not charged**. Higgsfield completion status does not include the actual
+invoice charge, so completed costs shown in Kibo are saved estimates, not
+provider-invoiced amounts. The Usage page only includes successful generations
+submitted through Kibo; jobs submitted through Higgsfield or another client are
+excluded. Compare the same jobs and date range against Higgsfield billing.
 
-Usage reporting corresponds to Higgsfield **usage before discounts** for jobs
-submitted through Kibo. It is not the provider's **current invoice due**, which
-can be reduced by plan commitments, credits, or account-level discounts.
+The current lowest-cost verified video option is MiniMax H3 Lite at $0.025 per
+second at 480P (a 5-second output is $0.125). MAGI-2 is also available for
+1080P video with generated audio at $0.08 per second (a 5-second output is
+$0.40). Its text, image, and reference endpoints share that rate. The Create
+screen selects the budget option by default; choose MAGI-2 for its 1080P
+workflow. Provider prices and discounts can change, so check the linked model
+reference before treating any estimate as an invoice amount.
 
 ## Project layout
 

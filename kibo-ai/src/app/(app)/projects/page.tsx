@@ -182,7 +182,7 @@ export default function ProjectsPage() {
                 <p className="mt-0.5 font-semibold tabular-nums">{formatUsd(p.estimated_cost)}</p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-wide text-faint">Final completed</p>
+                <p className="text-[10px] uppercase tracking-wide text-faint">Completed estimate</p>
                 <p className="mt-0.5 font-semibold tabular-nums text-emerald-300">
                   {formatUsd(p.actual_cost)}
                 </p>

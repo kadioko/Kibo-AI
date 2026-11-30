@@ -94,18 +94,19 @@ export default function UsagePage() {
           <p className="text-2xl font-bold tabular-nums">
             {usage ? formatUsd(usage.totalSpend) : "…"}
           </p>
-          <p className="mt-1 text-xs text-mute">Recorded provider usage · last {days} days</p>
+          <p className="mt-1 text-xs text-mute">Estimated provider cost for Kibo jobs · last {days} days</p>
         </div>
         <div className="rounded-2xl border border-edge bg-panel p-4">
           <p className="text-2xl font-bold tabular-nums">{usage ? usage.generations : "…"}</p>
-          <p className="mt-1 text-xs text-mute">Billed generations</p>
+          <p className="mt-1 text-xs text-mute">Completed Kibo generations</p>
         </div>
       </div>
 
       <p className="rounded-xl border border-edge bg-panel-2 px-3 py-2 text-xs text-mute">
-        Usage is the cost of successful Kibo generations before Higgsfield account discounts or
-        monthly commitments. It matches Higgsfield&apos;s <strong>usage before discounts</strong>, not
-        <strong> current invoice due</strong>.
+        This total uses Kibo&apos;s saved catalog estimates for completed jobs submitted through Kibo.
+        It excludes generations submitted elsewhere. Higgsfield&apos;s generation status does not
+        return the exact per-job invoice charge, so compare the same jobs and date range in the
+        provider dashboard for billed spend.
       </p>
 
       <section className="rounded-2xl border border-edge bg-panel p-4">

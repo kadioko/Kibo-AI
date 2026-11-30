@@ -58,7 +58,7 @@ export default async function SettingsPage() {
       <section className="rounded-2xl border border-edge bg-panel p-5">
         <h2 className="font-semibold">Monthly spending limit</h2>
         <p className="mb-3 mt-1 text-sm text-mute">
-          Hard cap on billed generations per calendar month. Estimates count
+          Hard cap on Kibo&apos;s recorded generation estimates per calendar month. Estimates count
           toward the cap before anything is submitted.
         </p>
         <SpendingLimitForm />
@@ -67,9 +67,9 @@ export default async function SettingsPage() {
       <section className="rounded-2xl border border-edge bg-panel p-5">
         <h2 className="font-semibold">Cost control</h2>
         <p className="mt-2 text-sm text-mute">
-          Every generation shows its estimated cost before you submit, the
-          Usage page tracks real spend by model, project and day, and the cap
-          above blocks new work once it is reached.
+          Every generation shows its estimated cost before you submit. The Usage page tracks
+          completed Kibo job estimates by model, project and day; it does not read Higgsfield&apos;s
+          invoice. The cap above blocks new work once the recorded estimate reaches it.
         </p>
       </section>
     </div>

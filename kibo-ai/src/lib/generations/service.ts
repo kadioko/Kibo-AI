@@ -278,8 +278,8 @@ async function enforceSpendingLimit(db: Db, userId: string, estimateUsd: number)
     .in("status", ["queued", "processing", "completed"]);
   if (error) throw new Error(`Spending limit check failed: ${error.message}`);
   // Include active jobs so a user cannot queue many requests before the first
-  // completed job is written to usage_logs. Completed rows use actual cost
-  // where available; active rows reserve their estimate.
+  // completed job is written to usage_logs. Completed rows use the estimate
+  // snapshot; active rows reserve their submitted estimate.
   const spent = ((generations ?? []) as Array<{
     estimated_cost: number | null;
     actual_cost: number | null;
@@ -370,10 +370,10 @@ export async function refreshGenerationRecord(
   }
   const stored = await copyOutputsToStorage(db, row, status.outputUrls);
   const primary = stored[0];
-  // Higgsfield's completion payload does not include an invoice amount. The
-  // closest auditable final cost is therefore the public-price quote locked at
-  // submission. Never recalculate an old job with a newer catalog rate.
-  const actualCost =
+  // Higgsfield's completion payload does not include an invoice amount. Keep
+  // the catalog estimate locked at submission; do not label it as provider-
+  // invoiced actual cost or recalculate it with a newer catalog rate.
+  const recordedCostEstimate =
     row.estimated_cost == null
       ? estimateModelCost({
           model: row.model,
@@ -392,7 +392,7 @@ export async function refreshGenerationRecord(
     output_url: primary?.storagePath ?? null,
     thumbnail_url:
       row.generation_type === "image" ? (primary?.storagePath ?? null) : null,
-    actual_cost: actualCost,
+    actual_cost: recordedCostEstimate,
     completed_at: new Date().toISOString(),
     error: null,
   });
@@ -409,15 +409,15 @@ export async function refreshGenerationRecord(
       provider: row.provider,
       model: row.model,
       project_id: row.project_id,
-      cost_usd: actualCost,
+      cost_usd: recordedCostEstimate,
     });
     if (usageError) throw new Error(`Usage log failed: ${usageError.message}`);
     // Debit the snapshotted funding wallet. Failed generations never reach
     // here, so like the provider, Kibo AI only bills completed work.
     if (row.team_id && !(await isAppAdmin(row.user_id))) {
-      await getBilling().spendTeam(row.team_id, row.id, actualCost);
+      await getBilling().spendTeam(row.team_id, row.id, recordedCostEstimate);
     } else {
-      await getBilling().spend(row.user_id, row.id, actualCost);
+      await getBilling().spend(row.user_id, row.id, recordedCostEstimate);
     }
   }
 

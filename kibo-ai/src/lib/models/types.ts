@@ -68,6 +68,8 @@ export interface ModelDefinition {
   id: string;
   provider: string;
   label: string;
+  /** Date the endpoint's pricing was last checked against provider docs. */
+  pricingAsOf?: string;
   capabilities: ModelCapabilities;
   /** Max attachments per role. */
   mediaRoles: Partial<Record<MediaRole, number>>;

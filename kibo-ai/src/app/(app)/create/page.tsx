@@ -704,7 +704,7 @@ function CreateStudio() {
         {estimate?.pricingNote && (
           <p className="mb-3 text-xs text-faint">
             Catalog snapshot{estimate.pricingAsOf ? ` ${estimate.pricingAsOf}` : ""}. {estimate.pricingNote}
-            {" "}Completed runs show the final recorded cost.
+            {" "}Completed runs retain this quote; Higgsfield does not return an exact invoice charge per generation.
           </p>
         )}
         {error && (

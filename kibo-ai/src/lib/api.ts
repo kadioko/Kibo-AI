@@ -345,7 +345,7 @@ export function generationCostSummary(generation: ApiGeneration): {
   }
   if (generation.status === "completed") {
     return {
-      label: "Final",
+      label: "Completed estimate",
       amount: generation.actual_cost ?? generation.estimated_cost,
     };
   }

@@ -1,10 +1,9 @@
 /**
  * Kibo AI model registry — the single source of truth for models.
  *
- * Pricing reconciled 2026-09-20 against the public Higgsfield API catalog and
- * model pages. Estimates use the displayed public rate for the selected
- * configuration and are snapshotted when a request is submitted. Account-level
- * discounts or later provider adjustments can make the provider invoice differ.
+ * Legacy model pricing was reconciled 2026-09-20. Recently added models carry
+ * their own pricingAsOf date. Estimates are snapshotted at submission; the
+ * Higgsfield status API does not return an invoice amount for completed jobs.
  *
  * Verified = endpoint + params + price seen in official docs.
  * "verify"  = carried over, reconcile in console.higgsfield.ai before relying
@@ -23,7 +22,7 @@ const RATIOS_VIDEO = ["16:9", "9:16", "1:1", "4:3", "3:4"] as const;
 
 export const PRICING_AS_OF = "2026-09-20";
 export const PRICING_NOTE =
-  "Public Higgsfield catalog rate; account discounts and provider adjustments may differ.";
+  "Catalog-based estimate. Higgsfield does not return the exact invoice charge in generation status; discounts or adjustments may differ.";
 
 function imageModel(
   def: Omit<ModelDefinition, "capabilities"> & {
@@ -218,6 +217,76 @@ export const MODELS: readonly ModelDefinition[] = [
       perImageByResolution: { "1k": 0.04, "2k": 0.075 },
     },
     capabilities: { maxReferences: 4 },
+  }),
+  // Verified against Higgsfield's model API reference on 2026-12-01.
+  // Restrict references to images; video refs add a duration-based input fee.
+  // Five refs stay inside the model's included-image allowance.
+  videoModel({
+    id: "minimax-h3-lite",
+    provider: "higgsfield",
+    label: "MiniMax H3 Lite",
+    blurb: "Lowest-cost drafts · 480P or 768P",
+    pricingAsOf: "2026-12-01",
+    mediaRoles: { start: 1, reference: 5 },
+    settings: {
+      aspectRatio: {
+        type: "enum",
+        values: ["auto", "adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        default: "16:9",
+      },
+      resolution: { type: "enum", values: ["480P", "768P"], default: "480P" },
+      duration: { type: "range", min: 4, max: 15, default: 5 },
+    },
+    endpoints: {
+      text: "minimax/h3-lite/text-to-video",
+      image: "minimax/h3-lite/image-to-video",
+      reference: "minimax/h3-lite/reference-to-video",
+    },
+    pricing: {
+      perSecondUsd: 0.025,
+      perSecondByResolution: { "480P": 0.025, "768P": 0.04 },
+    },
+    capabilities: {
+      imageToVideo: true,
+      maxReferences: 5,
+      aspectRatios: ["auto", "adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+      resolutions: ["480P", "768P"],
+      durations: Array.from({ length: 12 }, (_, index) => index + 4),
+    },
+  }),
+  // Latest MAGI model listed by Higgsfield as of 2026-12-01. Audio is included
+  // in the flat $0.08/output-second rate for text, image and reference modes.
+  videoModel({
+    id: "magi-2",
+    provider: "higgsfield",
+    label: "MAGI-2",
+    blurb: "Latest MAGI · 1080P with generated audio",
+    pricingAsOf: "2026-12-01",
+    mediaRoles: { start: 1, reference: 1 },
+    settings: {
+      aspectRatio: {
+        type: "enum",
+        values: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        default: "16:9",
+      },
+      resolution: { type: "enum", values: ["1080p"], default: "1080p" },
+      duration: { type: "range", min: 4, max: 30, default: 5 },
+      generateAudio: { type: "boolean", default: true },
+    },
+    endpoints: {
+      text: "sand/magi-2/text-to-video",
+      image: "sand/magi-2/image-to-video",
+      reference: "sand/magi-2/reference-to-video",
+    },
+    pricing: { perSecondUsd: 0.08, perSecondByResolution: { "1080p": 0.08 } },
+    capabilities: {
+      imageToVideo: true,
+      maxReferences: 1,
+      aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+      resolutions: ["1080p"],
+      durations: Array.from({ length: 27 }, (_, index) => index + 4),
+      audioSupport: true,
+    },
   }),
   // Public catalog range is token-metered: $0.144–$0.3236/s at 480p–720p.
   // Use the published resolution bounds so the estimate never invents a
@@ -664,7 +733,7 @@ export function estimateModelCost(input: CreateGenerationInput): CostEstimate {
       amountUsd: amount,
       currency: "USD",
       breakdown: `${outputs} image${outputs > 1 ? "s" : ""}${resolution ? ` · ${resolution}` : ""} × $${formatRate(perImage)}`,
-      pricingAsOf: PRICING_AS_OF,
+      pricingAsOf: model.pricingAsOf ?? PRICING_AS_OF,
       pricingNote: PRICING_NOTE,
     };
   }
@@ -692,7 +761,7 @@ export function estimateModelCost(input: CreateGenerationInput): CostEstimate {
     amountUsd: amount,
     currency: "USD",
     breakdown: `${duration}s${resolution !== "default" ? ` · ${resolution}` : ""}${hasImageInput ? " · image input" : ""} × $${formatRate(rate)}/s${audioOn && audioRate > 0 ? " (incl. audio surcharge)" : ""}`,
-    pricingAsOf: PRICING_AS_OF,
+    pricingAsOf: model.pricingAsOf ?? PRICING_AS_OF,
     pricingNote: PRICING_NOTE,
   };
 }

@@ -149,7 +149,7 @@ export default function DashboardPage() {
                 </p>
                 <div className="mt-3 flex items-center justify-between text-xs">
                   <span className="text-mute">Est. {formatUsd(p.estimated_cost)}</span>
-                  <span className="text-emerald-300">Final {formatUsd(p.actual_cost)}</span>
+                  <span className="text-emerald-300">Completed estimate {formatUsd(p.actual_cost)}</span>
                 </div>
               </Link>
             ))}
