@@ -101,11 +101,40 @@ Create screen → POST /api/generations → validate (zod) → rate limit →
   idempotent personal/team wallet debit
 ```
 
+### Video workflows
+
+In **Create → Video**, choose a workflow:
+
+- **Text prompt** starts a shot from a description.
+- **Keyframes** animate an image or guide the ending with a second image.
+- **Mixed references** use images, MP4 or MOV clips, and WAV or MP3 audio for
+  models that support those inputs. Upload files or choose images and clips
+  from **From library**. In the Library viewer, **Use in a video** opens a new
+  draft with that file attached.
+
+Set duration, framing and resolution in the model settings. Wan 3.0 and
+MAGI-2 also offer generated audio and an optional seed. Kibo accepts reference
+videos up to 50 MiB per file, subject to the bucket limit. Model-specific limits
+also apply to the number of files and the combined reference duration.
+
+Use **MiniMax H3 Lite** for budget drafts, including keyframes and image or
+audio references. Its 480P rate is $0.025 per output second. Use **Wan 3.0**
+for mixed references with video and clips up to 30 seconds. Its 480p rates are
+$0.0375 per output second without a video input and $0.0747 with one.
+[MiniMax H3 Lite reference API](https://open.higgsfield.ai/models/minimax/h3-lite/reference-to-video/api-reference)
+· [Wan 3.0 reference API](https://open.higgsfield.ai/models/alibaba/wan-3.0/reference-to-video/api-reference)
+
+**MAGI-2** produces 1080p at $0.08 per output second and requires access on
+your Higgsfield account. If Higgsfield denies access, choose another model
+from the draft. [MAGI-2 reference API](https://open.higgsfield.ai/models/sand/magi-2/reference-to-video/api-reference)
+
 ### Cost tracking
 
 Create estimates use the selected model, resolution, duration, input mode, and
-output count against the pricing snapshot in `src/lib/models/registry.ts`.
-The quote is locked in `estimated_cost` when a request is submitted. Successful
+output count. Kibo uses a numeric quote from Higgsfield when available and the
+documented rate in `src/lib/models/registry.ts` for formula responses. Kibo
+checks the price again at submission and asks you to review if it increased.
+The quote is saved in `estimated_cost`. Successful
 completion stores that same quote in the legacy `actual_cost` field, usage
 reporting, and the applicable Kibo credit ledger; failed or cancelled requests
 show **Not charged**. Higgsfield completion status does not include the actual
@@ -113,14 +142,6 @@ invoice charge, so completed costs shown in Kibo are saved estimates, not
 provider-invoiced amounts. The Usage page only includes successful generations
 submitted through Kibo; jobs submitted through Higgsfield or another client are
 excluded. Compare the same jobs and date range against Higgsfield billing.
-
-The current lowest-cost verified video option is MiniMax H3 Lite at $0.025 per
-second at 480P (a 5-second output is $0.125). MAGI-2 is also available for
-1080P video with generated audio at $0.08 per second (a 5-second output is
-$0.40). Its text, image, and reference endpoints share that rate. The Create
-screen selects the budget option by default; choose MAGI-2 for its 1080P
-workflow. Provider prices and discounts can change, so check the linked model
-reference before treating any estimate as an invoice amount.
 
 ## Project layout
 
@@ -195,7 +216,8 @@ a controlled migration; never expose a service-role key to the browser.
 | Symptom | Check |
 |---|---|
 | Login redirects repeatedly | Confirm the Supabase URL and anonymous key, and add the local/deployed URL to the Supabase Auth redirect allow-list. |
-| Upload fails | Confirm `kibo-inputs` exists and is public, and that the selected media type is JPEG, PNG, WebP, GIF, MP4, WAV, or MPEG audio. |
+| Upload fails | Confirm `kibo-inputs` exists and is public. Check the file type and size shown for the input. |
+| MAGI-2 is unavailable | Check model access on the configured Higgsfield API account. Wan 3.0 supports video references while access is pending. |
 | Generation submit fails | Confirm both Higgsfield credentials are present on the server and that the model endpoint is available to the Higgsfield account. |
 | Credit balance blocks a generation | Fund personal credits through Stripe when configured, or use the mock provider for no-cost verification. Team-project generations require a current team membership and a funded team wallet. |
 | Generation never completes | The current app refreshes provider status while the client polls. Return to the Library or generation screen and inspect the stored provider error. |

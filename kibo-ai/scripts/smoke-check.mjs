@@ -50,6 +50,12 @@ try {
       if (!totalsPresent) failures++;
       console.log(`${totalsPresent ? "PASS" : "FAIL"} project cost totals`);
     }
+    if (path === "/api/models" && ok) {
+      const wan = body.models?.find((model) => model.id === "wan-3");
+      const workflowsPresent = wan?.mediaRoles?.video > 0 && wan.capabilities.durations.includes(30);
+      if (!workflowsPresent) failures++;
+      console.log(`${workflowsPresent ? "PASS" : "FAIL"} video reference catalog`);
+    }
   }
   const estimateResponse = await fetch(new URL("/api/generations/estimate", baseUrl), {
     method: "POST",
@@ -69,8 +75,9 @@ try {
   const estimateBody = await estimateResponse.json();
   const estimateOk =
     estimateResponse.ok &&
-    estimateBody.estimate?.amountUsd === 0.0057 &&
-    typeof estimateBody.estimate?.pricingAsOf === "string";
+    typeof estimateBody.estimate?.amountUsd === "number" &&
+    estimateBody.estimate.amountUsd > 0 &&
+    ["higgsfield", "catalog"].includes(estimateBody.estimate.source);
   if (!estimateOk) failures++;
   console.log(`${estimateOk ? "PASS" : "FAIL"} configuration pricing estimate`);
   for (const path of ["/dashboard", "/models", "/settings", "/admin"]) {

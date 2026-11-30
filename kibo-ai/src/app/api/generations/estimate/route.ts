@@ -1,25 +1,17 @@
 import { NextResponse } from "next/server";
 import { requireUser, toHttpError } from "@/lib/auth";
-import { estimateModelCost, getModel, parseSettings } from "@/lib/models/registry";
+import { quoteGeneration } from "@/lib/generations/service";
 import { estimateSchema } from "@/lib/generations/validation";
 
 export async function POST(request: Request) {
   try {
-    await requireUser();
+    const user = await requireUser();
     const json = await request.json();
     const parsed = estimateSchema.safeParse(json);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid input", issues: parsed.error.issues }, { status: 400 });
+      return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
     }
-    const model = getModel(parsed.data.model);
-    const estimate = estimateModelCost({
-      model: model.id,
-      generationType: parsed.data.generationType,
-      prompt: parsed.data.prompt,
-      negativePrompt: parsed.data.negativePrompt,
-      inputAssets: parsed.data.inputAssets,
-      settings: parseSettings(model, parsed.data.settings ?? {}),
-    });
+    const estimate = await quoteGeneration(user.id, parsed.data);
     return NextResponse.json({ estimate });
   } catch (error) {
     const { status, message } = toHttpError(error);

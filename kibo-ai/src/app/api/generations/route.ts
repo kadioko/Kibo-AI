@@ -28,6 +28,7 @@ export async function GET(request: Request) {
       .from("generations")
       .select("*")
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(q.limit + 1);
 
     if (q.type === "image" || q.type === "video") query = query.eq("generation_type", q.type);
@@ -88,7 +89,7 @@ export async function POST(request: Request) {
     const json = await request.json();
     const parsed = createGenerationSchema.safeParse(json);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid input", issues: parsed.error.issues }, { status: 400 });
+      return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
     }
     const row = await createGenerationRecord(user.id, parsed.data);
     const favSet = await favoriteIds(user.id);

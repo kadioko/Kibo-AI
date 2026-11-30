@@ -40,12 +40,14 @@ Variables**.
 
 ## 3. Deploy to Vercel
 
-Set Vercel's project root directory to `kibo-ai`, then deploy:
+Set Vercel's project root directory to `kibo-ai`. Run the build from the app
+directory and deploy from the repository root:
 
 ```bash
 cd kibo-ai
 npm ci
 npm run build
+cd ..
 vercel --prod
 ```
 
@@ -55,8 +57,8 @@ directory, add the environment variables, and deploy from the Vercel UI.
 ## 4. Verify after deployment
 
 - Create an account and confirm that protected routes redirect correctly.
-- Submit one image generation and one video generation that your Higgsfield
-  account supports.
+- Check a price in Create for an available Higgsfield model. Use mock generation
+  if you want to verify the lifecycle without a provider charge.
 - Confirm that reference uploads land in `kibo-inputs` and completed output
   lands in `kibo-outputs`.
 - Confirm the completed item appears in the Library and that its output URL is
@@ -67,7 +69,7 @@ directory, add the environment variables, and deploy from the Vercel UI.
   and rate-limiter checks match the intended deployment.
 - For an authenticated production smoke test, set `SMOKE_BASE_URL`,
   `SMOKE_EMAIL`, and `SMOKE_PASSWORD`, then run `npm run smoke` from
-  `kibo-ai/`. The script keeps the session in memory and does not mutate data.
+  `kibo-ai/`. The script keeps the session in memory and does not submit a provider job.
 - If Stripe is enabled, complete a test-mode top-up and verify the webhook adds
   a single ledger credit.
 
@@ -78,12 +80,10 @@ The optional Higgsfield webhook can accelerate finalization, but polling remains
 the reliable completion path. Long-running jobs therefore become terminal when
 the client returns to the relevant screen or continues polling.
 
-Cost estimates are configured in the local model registry and carry a catalog
-snapshot date. Review `src/lib/models/registry.ts` whenever provider pricing or
-model endpoints change. Kibo locks the quote at submission and records it as
-final after successful completion because Higgsfield's completion response
-does not include the account invoice amount; discounts and later provider
-adjustments may differ.
+Kibo uses the numeric Higgsfield estimate when available and saves the quote
+at submission. Models that return a pricing formula use the catalog rates in
+`src/lib/models/registry.ts`. Review those when prices or endpoints change.
+Compare completed job estimates against the Higgsfield billing dashboard.
 
 For a no-cost deployment smoke test, set `MOCK_PROVIDER_ENABLED=true`, create
 an account, select **Mock Image** on Create, and wait for the generated test

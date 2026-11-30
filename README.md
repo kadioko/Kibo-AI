@@ -10,10 +10,12 @@ OpenAI-compatible prompt assistant.
 
 ## What it does
 
-- Generate images and videos from prompts and supported reference media.
+- Generate videos from prompts, start and end frames, or a mix of reference
+  images, clips, and audio. Reuse image and video outputs from the Library.
 - Choose from a schema-driven catalog of image and video models.
-- Estimate generation cost from configuration-specific public provider rates,
-  lock the quote at submission, and report final recorded spend after success.
+- Check Higgsfield's quote for the selected settings when it returns a number.
+  Use documented rates for models that return a formula, and save the estimate
+  with the completed job.
 - Track queued and in-progress jobs from the dashboard and library.
 - Keep generated outputs private in Supabase Storage and serve them with
   time-limited URLs.

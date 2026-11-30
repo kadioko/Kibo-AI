@@ -103,7 +103,7 @@ export default function UsagePage() {
       </div>
 
       <p className="rounded-xl border border-edge bg-panel-2 px-3 py-2 text-xs text-mute">
-        This total uses Kibo&apos;s saved catalog estimates for completed jobs submitted through Kibo.
+        This total uses Kibo&apos;s saved estimates for completed jobs submitted through Kibo.
         It excludes generations submitted elsewhere. Higgsfield&apos;s generation status does not
         return the exact per-job invoice charge, so compare the same jobs and date range in the
         provider dashboard for billed spend.

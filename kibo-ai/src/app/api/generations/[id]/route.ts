@@ -9,7 +9,6 @@ import {
   serializeGeneration,
 } from "@/lib/generations/service";
 import { createServiceClient } from "@/lib/supabase/server";
-import { getProvider, isProviderId } from "@/lib/providers";
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -42,13 +41,8 @@ export async function DELETE(_request: Request, { params }: Params) {
       return NextResponse.json({ error: "Only the owner or a team admin can delete this." }, { status: 403 });
     }
 
-    // Best-effort provider cancel for in-flight generations.
-    if (!isTerminal(row.status) && row.provider_request_id && isProviderId(row.provider)) {
-      try {
-        await getProvider(row.provider).cancelGeneration(row.provider_request_id);
-      } catch {
-        // Non-fatal — the DB row is still deleted below.
-      }
+    if (!isTerminal(row.status) && row.provider_request_id) {
+      return NextResponse.json({ error: "Cancel the queued job or wait until it finishes before deleting." }, { status: 409 });
     }
     const { error } = await db
       .from("generations")

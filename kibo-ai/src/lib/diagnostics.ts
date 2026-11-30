@@ -4,6 +4,7 @@ export const databaseTables = [
   { name: "projects", column: "id,team_id" },
   { name: "generations", column: "id,team_id,brand_id,template_id" },
   { name: "generation_assets", column: "id" },
+  { name: "usage_logs", column: "generation_id,cost_usd" },
   { name: "favorites", column: "generation_id" },
   { name: "brand_profiles", column: "id" },
   { name: "prompt_templates", column: "id" },

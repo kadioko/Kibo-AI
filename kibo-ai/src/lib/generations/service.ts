@@ -6,9 +6,11 @@ import { createServiceClient } from "../supabase/server";
 import { getBilling } from "../billing/ledger";
 import { isAppAdmin } from "../admin";
 import { getProvider, isProviderId } from "../providers";
-import type { GenerationStatusValue } from "../providers/types";
-import { estimateModelCost, getModel, parseSettings } from "../models/registry";
-import type { CreateGenerationBody } from "./validation";
+import type { CreateGenerationInput, GenerationStatusValue } from "../providers/types";
+import { estimateModelCost } from "../models/registry";
+import { mediaError } from "../models/media";
+import type { MediaInput, ModelDefinition } from "../models/types";
+import { validateGeneration, type CreateGenerationBody, type EstimateBody } from "./validation";
 
 export const OUTPUTS_BUCKET = "kibo-outputs";
 export const INPUTS_BUCKET = "kibo-inputs";
@@ -29,7 +31,7 @@ export interface GenerationRow {
   generation_type: "image" | "video";
   prompt: string;
   negative_prompt: string | null;
-  input_assets: Array<{ url: string; role: string; contentType?: string }>;
+  input_assets: MediaInput[];
   settings: Record<string, unknown>;
   estimated_cost: number | null;
   actual_cost: number | null;
@@ -159,25 +161,8 @@ export async function createGenerationRecord(
   userId: string,
   body: CreateGenerationBody,
 ): Promise<GenerationRow> {
-  const model = getModel(body.model);
-  if (model.capabilities.generationType !== body.generationType) {
-    throw new Error(`Model ${model.label} does not support ${body.generationType} generation`);
-  }
-  if (!isProviderId(body.provider) || model.provider !== body.provider) {
-    throw new Error(`Model ${model.label} is not available through ${body.provider}`);
-  }
-  const settings = parseSettings(model, body.settings ?? {});
-  const estimate = estimateModelCost({
-    model: model.id,
-    generationType: body.generationType,
-    prompt: body.prompt,
-    negativePrompt: body.negativePrompt,
-    inputAssets: body.inputAssets,
-    settings,
-  });
-
+  const { model, settings } = validateGeneration(body);
   const provider = getProvider(body.provider);
-
   const db = await createServiceClient();
   const admin = await isAppAdmin(userId);
   let fundingTeamId: string | null = null;
@@ -205,6 +190,11 @@ export async function createGenerationRecord(
     if (!template) throw new Error("Template not found");
   }
 
+  const input = await resolveProviderInput(db, userId, body, model, settings);
+  const estimate = await provider.estimateCost(input);
+  if (body.maxPriceUsd !== undefined && estimate.amountUsd > body.maxPriceUsd) {
+    throw httpError(409, "The price changed before submission. Review the refreshed quote and try again.");
+  }
   if (!admin) await enforceSpendingLimit(db, userId, estimate.amountUsd);
   // Funding wallet: team project → team wallet, else personal credits.
   if (fundingTeamId && !admin) {
@@ -214,14 +204,7 @@ export async function createGenerationRecord(
     await getBilling().checkSufficient(userId, estimate.amountUsd);
   }
 
-  const queued = await provider.createGeneration({
-    model: model.id,
-    generationType: body.generationType,
-    prompt: body.prompt,
-    negativePrompt: body.negativePrompt,
-    inputAssets: body.inputAssets,
-    settings,
-  });
+  const queued = await provider.createGeneration(input);
 
   const { data, error } = await db
     .from("generations")
@@ -256,6 +239,68 @@ export async function createGenerationRecord(
     throw new Error(`DB insert failed: ${error?.message ?? "unknown"}`);
   }
   return data as GenerationRow;
+}
+
+export async function quoteGeneration(userId: string, body: EstimateBody) {
+  const { model, settings } = validateGeneration(body);
+  const db = await createServiceClient();
+  const input = await resolveProviderInput(db, userId, body, model, settings);
+  return getProvider(body.provider).estimateCost(input);
+}
+
+export async function cancelQueuedGeneration(userId: string, id: string): Promise<GenerationRow> {
+  const db = await createServiceClient();
+  const accessible = await loadGenerationForUser(db, userId, id);
+  if (!accessible) throw httpError(404, "Generation not found");
+  if (accessible.access !== "owner" && !["owner", "admin"].includes(accessible.teamRole ?? "")) {
+    throw httpError(403, "Only the owner or a team admin can cancel this generation.");
+  }
+  const { row } = accessible;
+  if (row.status === "cancelled") return row;
+  if (row.status !== "queued" || !row.provider_request_id || !isProviderId(row.provider)) {
+    throw httpError(409, "Only queued generations can be cancelled.");
+  }
+  await getProvider(row.provider).cancelGeneration(row.provider_request_id);
+  const { data, error } = await db.from("generations")
+    .update({ status: "cancelled", completed_at: new Date().toISOString(), error: null })
+    .eq("id", id)
+    .in("status", ["queued", "processing"])
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(`Cancellation could not be recorded: ${error.message}`);
+  if (data) return data as GenerationRow;
+  const latest = await loadGenerationForUser(db, userId, id);
+  if (!latest) throw httpError(404, "Generation not found");
+  return latest.row;
+}
+
+async function resolveProviderInput(
+  db: Db,
+  userId: string,
+  body: EstimateBody,
+  model: ModelDefinition,
+  settings: Record<string, unknown>,
+): Promise<CreateGenerationInput> {
+  const inputAssets = await Promise.all(body.inputAssets.map(async (asset) => {
+    if (asset.url !== undefined) {
+      if (body.provider === "higgsfield" && new URL(asset.url).protocol !== "https:") {
+        throw httpError(400, "Higgsfield requires HTTPS links for reference files.");
+      }
+      return asset;
+    }
+    const stored = await getLibraryAsset(db, userId, asset.assetId);
+    return { role: asset.role, url: stored.url, contentType: stored.mimeType ?? undefined };
+  }));
+  const problem = mediaError(model, inputAssets, body.generationType === "video");
+  if (problem) throw httpError(400, problem);
+  return {
+    model: model.id,
+    generationType: body.generationType,
+    prompt: body.prompt,
+    negativePrompt: body.negativePrompt,
+    inputAssets,
+    settings,
+  };
 }
 
 /** Block the submit (before billing) when the monthly limit is exhausted. */
@@ -323,9 +368,15 @@ export async function refreshGenerationRecord(
   }
 
   if (status.status === "processing" || status.status === "queued") {
-    if (row.status !== status.status) {
-      await updateRow(db, row.id, { status: status.status, error: null });
-      row.status = status.status;
+    if (row.status === "queued" && status.status === "processing") {
+      const { data, error } = await db.from("generations")
+        .update({ status: "processing", error: null })
+        .eq("id", row.id)
+        .eq("status", "queued")
+        .select("*")
+        .maybeSingle();
+      if (error) throw new Error(`DB update failed: ${error.message}`);
+      return (data as GenerationRow | null) ?? (await loadGenerationForUser(db, userId, row.id))?.row ?? row;
     }
     return row;
   }
@@ -351,10 +402,7 @@ export async function refreshGenerationRecord(
     return row;
   }
 
-  // completed — copy media into our own storage, then finalize.
-  // Idempotency: two concurrent polls can both observe "completed".
-  // Re-read the row and bail if a sibling request already finalized it;
-  // the usage log is additionally guarded by a generation_id lookup.
+  // Recheck before copying media. Concurrent polls can both see completion.
   const { data: latest } = await db
     .from("generations")
     .select("status")
@@ -370,9 +418,7 @@ export async function refreshGenerationRecord(
   }
   const stored = await copyOutputsToStorage(db, row, status.outputUrls);
   const primary = stored[0];
-  // Higgsfield's completion payload does not include an invoice amount. Keep
-  // the catalog estimate locked at submission; do not label it as provider-
-  // invoiced actual cost or recalculate it with a newer catalog rate.
+  // Preserve the quote used for the original submission.
   const recordedCostEstimate =
     row.estimated_cost == null
       ? estimateModelCost({
@@ -380,13 +426,26 @@ export async function refreshGenerationRecord(
           generationType: row.generation_type,
           prompt: row.prompt,
           negativePrompt: row.negative_prompt ?? undefined,
-          inputAssets: row.input_assets.map((asset) => ({
-            ...asset,
-            role: asset.role as "start" | "end" | "reference" | "video" | "audio",
-          })),
+          inputAssets: row.input_assets.map((asset) => ({ ...asset, url: asset.url ?? "" })),
           settings: row.settings,
         }).amountUsd
       : Number(row.estimated_cost);
+  // Write the debit and usage first. A failed write leaves the job retryable.
+  // Each table has a unique index on generation_id.
+  if (row.team_id && !(await isAppAdmin(row.user_id))) {
+    await getBilling().spendTeam(row.team_id, row.id, recordedCostEstimate);
+  } else {
+    await getBilling().spend(row.user_id, row.id, recordedCostEstimate);
+  }
+  const { error: usageError } = await db.from("usage_logs").upsert({
+    user_id: row.user_id,
+    generation_id: row.id,
+    provider: row.provider,
+    model: row.model,
+    project_id: row.project_id,
+    cost_usd: recordedCostEstimate,
+  }, { onConflict: "generation_id", ignoreDuplicates: true });
+  if (usageError) throw new Error(`Usage log failed: ${usageError.message}`);
   await updateRow(db, row.id, {
     status: "completed",
     output_url: primary?.storagePath ?? null,
@@ -396,30 +455,6 @@ export async function refreshGenerationRecord(
     completed_at: new Date().toISOString(),
     error: null,
   });
-  const { data: logged } = await db
-    .from("usage_logs")
-    .select("id")
-    .eq("generation_id", row.id)
-    .maybeSingle();
-  if (!logged) {
-    const { error: usageError } = await db.from("usage_logs").insert({
-      // Spend belongs to the generation owner, whoever polls it home.
-      user_id: row.user_id,
-      generation_id: row.id,
-      provider: row.provider,
-      model: row.model,
-      project_id: row.project_id,
-      cost_usd: recordedCostEstimate,
-    });
-    if (usageError) throw new Error(`Usage log failed: ${usageError.message}`);
-    // Debit the snapshotted funding wallet. Failed generations never reach
-    // here, so like the provider, Kibo AI only bills completed work.
-    if (row.team_id && !(await isAppAdmin(row.user_id))) {
-      await getBilling().spendTeam(row.team_id, row.id, recordedCostEstimate);
-    } else {
-      await getBilling().spend(row.user_id, row.id, recordedCostEstimate);
-    }
-  }
 
   const { data: fresh } = await db
     .from("generations")
@@ -515,6 +550,31 @@ export interface SerializedAsset {
   id: string;
   url: string | null;
   mimeType: string | null;
+}
+
+export async function getLibraryAsset(db: Db, userId: string, assetId: string) {
+  const { data: asset, error } = await db
+    .from("generation_assets")
+    .select("id,generation_id,storage_path,mime_type")
+    .eq("id", assetId)
+    .maybeSingle();
+  if (error) throw new Error(`Library query failed: ${error.message}`);
+  const accessible = asset && await loadGenerationForUser(db, userId, asset.generation_id);
+  if (!asset || !accessible || accessible.row.status !== "completed") {
+    throw httpError(404, "Library file is unavailable.");
+  }
+  const { data, error: signingError } = await db.storage
+    .from(OUTPUTS_BUCKET)
+    .createSignedUrl(asset.storage_path, SIGNED_URL_TTL_SECONDS);
+  if (signingError || !data) throw httpError(404, "The stored library file is unavailable.");
+  return {
+    id: asset.id as string,
+    url: data.signedUrl,
+    mimeType: (asset.mime_type as string | null) ??
+      (accessible.row.generation_type === "video" ? "video/mp4" : "image/png"),
+    generationType: accessible.row.generation_type,
+    name: accessible.row.prompt.slice(0, 90) || accessible.row.model,
+  };
 }
 
 /** All stored output files for a generation (batch of N), oldest first. */

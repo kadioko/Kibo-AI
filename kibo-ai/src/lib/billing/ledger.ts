@@ -108,12 +108,12 @@ export function createLedgerBilling(): Billing {
       if (!(amountUsd > 0)) return;
       if (await isAppAdmin(userId)) return;
       const db = await createServiceClient();
-      const { error } = await db.from("credit_ledger").insert({
+      const { error } = await db.from("credit_ledger").upsert({
         user_id: userId,
         amount: -Math.round(amountUsd * 100) / 100,
         reason: "generation",
         generation_id: generationId,
-      });
+      }, { onConflict: "generation_id", ignoreDuplicates: true });
       if (error) throw new Error(`Spend failed: ${error.message}`);
     },
 
@@ -165,12 +165,12 @@ export function createLedgerBilling(): Billing {
     async spendTeam(teamId: string, generationId: string | null, amountUsd: number): Promise<void> {
       if (!(amountUsd > 0)) return;
       const db = await createServiceClient();
-      const { error } = await db.from("team_credit_ledger").insert({
+      const { error } = await db.from("team_credit_ledger").upsert({
         team_id: teamId,
         amount: -Math.round(amountUsd * 100) / 100,
         reason: "generation",
         generation_id: generationId,
-      });
+      }, { onConflict: "generation_id", ignoreDuplicates: true });
       if (error) throw new Error(`Team spend failed: ${error.message}`);
     },
 

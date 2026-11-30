@@ -1,20 +1,18 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
+import { z } from "zod";
 import { requireUser, toHttpError } from "@/lib/auth";
 import { INPUTS_BUCKET } from "@/lib/generations/service";
+import { mediaRoleSchema } from "@/lib/generations/validation";
+import { AUDIO_TYPES, VIDEO_TYPES, maxMediaBytes, mediaTypes } from "@/lib/models/media";
 import { createServiceClient } from "@/lib/supabase/server";
 
-const ALLOWED_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "video/mp4",
-  "audio/wav",
-  "audio/x-wav",
-  "audio/mpeg",
-]);
-const MAX_BYTES = 100 * 1024 * 1024;
+const uploadSchema = z.object({
+  contentType: z.string().max(128),
+  fileName: z.string().max(255).optional(),
+  fileSize: z.number().int().positive().optional(),
+  role: mediaRoleSchema.optional(),
+});
 
 /**
  * Issue a signed upload URL for reference media.
@@ -24,14 +22,30 @@ const MAX_BYTES = 100 * 1024 * 1024;
 export async function POST(request: Request) {
   try {
     const user = await requireUser();
-    const json = await request.json().catch(() => ({}));
-    const contentType = json?.contentType;
-    if (typeof contentType !== "string" || !ALLOWED_TYPES.has(contentType)) {
-      return NextResponse.json({ error: "Unsupported file type" }, { status: 400 });
+    const parsed = uploadSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid upload details" }, { status: 400 });
     }
-    const safeName = String(json?.fileName ?? "upload").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
+    const { contentType, fileName, fileSize } = parsed.data;
+    const role = parsed.data.role ?? (
+      (VIDEO_TYPES as readonly string[]).includes(contentType) ? "video" :
+      (AUDIO_TYPES as readonly string[]).includes(contentType) ? "audio" : "reference"
+    );
+    if (!mediaTypes(role).includes(contentType)) {
+      return NextResponse.json({ error: "Unsupported file type for this input" }, { status: 400 });
+    }
+    const safeName = (fileName ?? "").replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^\.+/, "").slice(-100) || "upload";
     const path = `${user.id}/${randomUUID()}/${safeName}`;
     const db = await createServiceClient();
+    const { data: bucket, error: bucketError } = await db.storage.getBucket(INPUTS_BUCKET);
+    if (bucketError || !bucket?.public) {
+      return NextResponse.json({ error: "Reference storage is unavailable." }, { status: 503 });
+    }
+    const maxBytes = Math.min(maxMediaBytes(role), bucket.file_size_limit ?? Infinity);
+    if (fileSize !== undefined && fileSize > maxBytes) {
+      const maxMb = Math.floor(maxBytes / 1_000_000);
+      return NextResponse.json({ error: `This input can be up to ${maxMb} MB.` }, { status: 413 });
+    }
     const { data, error } = await db.storage
       .from(INPUTS_BUCKET)
       .createSignedUploadUrl(path);
@@ -46,7 +60,7 @@ export async function POST(request: Request) {
       token: data.token,
       /** Send this URL as the input asset for the generation. */
       publicUrl: pub.publicUrl,
-      maxBytes: MAX_BYTES,
+      maxBytes,
     });
   } catch (error) {
     const { status, message } = toHttpError(error);

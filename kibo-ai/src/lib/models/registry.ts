@@ -2,14 +2,15 @@
  * Kibo AI model registry — the single source of truth for models.
  *
  * Legacy model pricing was reconciled 2026-09-20. Recently added models carry
- * their own pricingAsOf date. Estimates are snapshotted at submission; the
- * Higgsfield status API does not return an invoice amount for completed jobs.
+ * their own pricingAsOf date. These rates cover endpoints where Higgsfield
+ * returns a pricing formula instead of a numeric quote.
  *
  * Verified = endpoint + params + price seen in official docs.
  * "verify"  = carried over, reconcile in console.higgsfield.ai before relying
  *             on it for billing-sensitive flows.
  */
 import type { CostEstimate, CreateGenerationInput } from "../providers/types";
+import { selectVideoMode } from "./media";
 import type {
   ImagePricing,
   ModelDefinition,
@@ -219,19 +220,21 @@ export const MODELS: readonly ModelDefinition[] = [
     capabilities: { maxReferences: 4 },
   }),
   // Verified against Higgsfield's model API reference on 2026-12-01.
-  // Restrict references to images; video refs add a duration-based input fee.
-  // Five refs stay inside the model's included-image allowance.
+  // Use Wan or MAGI for video refs, whose prices can be calculated from
+  // output duration. H3 video refs are billed after provider preprocessing.
   videoModel({
     id: "minimax-h3-lite",
     provider: "higgsfield",
     label: "MiniMax H3 Lite",
     blurb: "Lowest-cost drafts · 480P or 768P",
     pricingAsOf: "2026-12-01",
-    mediaRoles: { start: 1, reference: 5 },
+    mediaRoles: { start: 1, end: 1, reference: 9, audio: 3 },
+    promptMaxLength: 7000,
+    videoInputs: { endFrameWithoutStart: true },
     settings: {
       aspectRatio: {
         type: "enum",
-        values: ["auto", "adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        values: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
         default: "16:9",
       },
       resolution: { type: "enum", values: ["480P", "768P"], default: "480P" },
@@ -240,16 +243,18 @@ export const MODELS: readonly ModelDefinition[] = [
     endpoints: {
       text: "minimax/h3-lite/text-to-video",
       image: "minimax/h3-lite/image-to-video",
+      endFrameParam: "end_image_url",
       reference: "minimax/h3-lite/reference-to-video",
     },
     pricing: {
       perSecondUsd: 0.025,
       perSecondByResolution: { "480P": 0.025, "768P": 0.04 },
+      extraReferenceImageUsd: { included: 5, each: 0.02 },
     },
     capabilities: {
       imageToVideo: true,
-      maxReferences: 5,
-      aspectRatios: ["auto", "adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+      maxReferences: 9,
+      aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
       resolutions: ["480P", "768P"],
       durations: Array.from({ length: 12 }, (_, index) => index + 4),
     },
@@ -260,9 +265,15 @@ export const MODELS: readonly ModelDefinition[] = [
     id: "magi-2",
     provider: "higgsfield",
     label: "MAGI-2",
-    blurb: "Latest MAGI · 1080P with generated audio",
+    blurb: "1080p with audio · requires Higgsfield account access",
     pricingAsOf: "2026-12-01",
-    mediaRoles: { start: 1, reference: 1 },
+    mediaRoles: { start: 1, end: 1, reference: 10, video: 5, audio: 5 },
+    promptMaxLength: 15000,
+    videoInputs: {
+      optionalMediaPrompt: true,
+      videoSeconds: { min: 2, total: 30 },
+      audioSeconds: { min: 2, total: 30 },
+    },
     settings: {
       aspectRatio: {
         type: "enum",
@@ -272,20 +283,24 @@ export const MODELS: readonly ModelDefinition[] = [
       resolution: { type: "enum", values: ["1080p"], default: "1080p" },
       duration: { type: "range", min: 4, max: 30, default: 5 },
       generateAudio: { type: "boolean", default: true },
+      seed: { type: "integer", min: 0, max: 4294967295, optional: true },
     },
     endpoints: {
       text: "sand/magi-2/text-to-video",
       image: "sand/magi-2/image-to-video",
+      endFrameParam: "end_image_url",
       reference: "sand/magi-2/reference-to-video",
     },
     pricing: { perSecondUsd: 0.08, perSecondByResolution: { "1080p": 0.08 } },
     capabilities: {
       imageToVideo: true,
-      maxReferences: 1,
+      videoToVideo: true,
+      maxReferences: 10,
       aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
       resolutions: ["1080p"],
       durations: Array.from({ length: 27 }, (_, index) => index + 4),
       audioSupport: true,
+      seed: true,
     },
   }),
   // Public catalog range is token-metered: $0.144–$0.3236/s at 480p–720p.
@@ -424,31 +439,45 @@ export const MODELS: readonly ModelDefinition[] = [
     pricing: { perSecondUsd: 0.084 },
     capabilities: { imageToVideo: true, durations: [3, 5, 10, 15], audioSupport: true },
   }),
-  // Wan 3.0 text rates: 720p $0.10/s, 1080p $0.20/s. Image-driven
-  // requests use the lower $0.06/$0.12 public tier.
+  // Rates from the authenticated estimate endpoint on 2026-12-01.
+  // Reference video changes the output rate. Input seconds are not billed.
   videoModel({
     id: "wan-3",
     provider: "higgsfield",
-    label: "Wan 3",
-    blurb: "Open video model with solid motion",
-    mediaRoles: { start: 1, end: 1 },
+    label: "Wan 3.0",
+    blurb: "Mix images, motion clips and audio · up to 30 seconds",
+    pricingAsOf: "2026-12-01",
+    mediaRoles: { start: 1, end: 1, reference: 5, video: 5, audio: 5 },
+    videoInputs: { videoSeconds: { min: 1, total: 30 }, audioSeconds: { min: 0, total: 30 } },
     settings: {
-      aspectRatio: { type: "enum", values: RATIOS_VIDEO, default: "16:9" },
-      resolution: { type: "enum", values: ["720p", "1080p"], default: "720p" },
-      duration: { type: "enum", values: ["5", "10"], default: "5" },
+      aspectRatio: { type: "enum", values: [...RATIOS_VIDEO, "adaptive"], default: "16:9" },
+      resolution: { type: "enum", values: ["480p", "720p", "1080p"], default: "480p" },
+      duration: { type: "range", min: 2, max: 30, default: 5 },
       generateAudio: { type: "boolean", default: true },
       enableThinking: { type: "boolean", default: false },
+      seed: { type: "integer", min: 0, max: 2147483647, optional: true },
     },
     endpoints: {
       text: "alibaba/wan-3.0/text-to-video",
       image: "alibaba/wan-3.0/image-to-video",
+      endFrameParam: "end_image_url",
+      reference: "alibaba/wan-3.0/reference-to-video",
     },
     pricing: {
-      perSecondUsd: 0.1,
-      perSecondByResolution: { "720p": 0.1, "1080p": 0.2 },
-      imageInputPerSecondByResolution: { "720p": 0.06, "1080p": 0.12 },
+      perSecondUsd: 0.0375,
+      perSecondByResolution: { "480p": 0.0375, "720p": 0.075, "1080p": 0.15 },
+      videoInputPerSecondByResolution: { "480p": 0.0747, "720p": 0.1493, "1080p": 0.3011 },
     },
-    capabilities: { imageToVideo: true, durations: [5, 10], audioSupport: true },
+    capabilities: {
+      imageToVideo: true,
+      videoToVideo: true,
+      maxReferences: 5,
+      aspectRatios: [...RATIOS_VIDEO, "adaptive"],
+      resolutions: ["480p", "720p", "1080p"],
+      durations: Array.from({ length: 29 }, (_, index) => index + 2),
+      audioSupport: true,
+      seed: true,
+    },
   }),
   // Current public LTX 2.5 Pro rates: 720p $0.12/s, 1080p $0.17/s.
   videoModel({
@@ -593,11 +622,13 @@ export function parseSettings(
   for (const [key, field] of Object.entries(model.settings)) {
     const value = raw[key];
     if (field.type === "enum") {
-      parsed[key] = typeof value === "string" && field.values.includes(value) ? value : field.default;
+      const choice = key === "duration" && typeof value === "number" ? String(value) : value;
+      parsed[key] = typeof choice === "string" && field.values.includes(choice) ? choice : field.default;
     } else if (field.type === "range") {
       const num = typeof value === "number" ? value : Number(value);
       parsed[key] =
-        Number.isFinite(num) && num >= field.min && num <= field.max ? num : field.default;
+        Number.isFinite(num) && (key !== "duration" || Number.isInteger(num)) &&
+        num >= field.min && num <= field.max ? num : field.default;
     } else if (field.type === "integer") {
       if (value === undefined || value === null || value === "") {
         if (field.optional) continue; // omit → platform picks (e.g. random seed)
@@ -642,7 +673,7 @@ export function buildPlatformBody(input: CreateGenerationInput): {
   const videos = urlsOf(input, "video");
   const audios = urlsOf(input, "audio");
 
-  const body: Record<string, unknown> = { prompt: input.prompt };
+  const body: Record<string, unknown> = input.prompt ? { prompt: input.prompt } : {};
   // Only models that document negative_prompt receive it — the platform
   // rejects unknown fields on strict endpoints. No verified model supports
   // it yet, so the field stays hidden in the UI until one does.
@@ -679,10 +710,14 @@ export function buildPlatformBody(input: CreateGenerationInput): {
       },
     };
   }
-  if (endpoints.image && start) {
+  if (endpoints.image && (start || (end && model.videoInputs?.endFrameWithoutStart))) {
     return {
       endpoint: endpoints.image,
-      body: { ...body, image_url: start, ...(end ? { last_image_url: end } : {}) },
+      body: {
+        ...body,
+        ...(start ? { image_url: start } : {}),
+        ...(end ? { [endpoints.endFrameParam ?? "last_image_url"]: end } : {}),
+      },
     };
   }
   if (endpoints.reference && (refs.length > 0 || videos.length > 0 || audios.length > 0)) {
@@ -710,7 +745,7 @@ export function buildPlatformBody(input: CreateGenerationInput): {
 /** Find a model by any of its platform endpoints. */
 export function getModelByEndpoint(endpoint: string): ModelDefinition {
   const model = MODELS.find((m) =>
-    Object.values(m.endpoints).some((e) => e === endpoint),
+    [m.endpoints.text, m.endpoints.image, m.endpoints.firstLast, m.endpoints.reference].includes(endpoint),
   );
   if (!model) throw new Error(`Unknown endpoint: ${endpoint}`);
   return model;
@@ -735,6 +770,7 @@ export function estimateModelCost(input: CreateGenerationInput): CostEstimate {
       breakdown: `${outputs} image${outputs > 1 ? "s" : ""}${resolution ? ` · ${resolution}` : ""} × $${formatRate(perImage)}`,
       pricingAsOf: model.pricingAsOf ?? PRICING_AS_OF,
       pricingNote: PRICING_NOTE,
+      source: "catalog",
     };
   }
 
@@ -744,25 +780,34 @@ export function estimateModelCost(input: CreateGenerationInput): CostEstimate {
   const hasImageInput = (input.inputAssets ?? []).some((asset) =>
     ["start", "end", "reference"].includes(asset.role),
   );
-  const modeRate = hasImageInput
+  const hasVideoInput = (input.inputAssets ?? []).some(({ role }) => role === "video");
+  const videoRate = hasVideoInput ? pricing.videoInputPerSecondByResolution?.[resolution] : undefined;
+  const imageRate = hasImageInput
     ? pricing.imageInputPerSecondByResolution?.[resolution] ??
       pricing.imageInputPerSecondByResolution?.default
     : undefined;
   const baseRate =
-    modeRate ??
+    videoRate ??
+    imageRate ??
     pricing.perSecondByDuration?.[String(duration)] ??
     pricing.perSecondByResolution?.[resolution] ??
     pricing.perSecondUsd * (pricing.resolutionMultiplier?.[resolution] ?? 1);
   const audioOn = audioEnabled(settings);
   const audioRate = audioOn ? (pricing.audioPerSecondUsd ?? 0) : 0;
   const rate = baseRate + audioRate;
-  const amount = round4(duration * rate);
+  const referenceImages = (input.inputAssets ?? []).filter(({ role }) => role === "reference").length;
+  const extras = pricing.extraReferenceImageUsd;
+  const imageFee = extras ? Math.max(0, referenceImages - extras.included) * extras.each : 0;
+  const amount = round4(duration * rate + imageFee);
+  const mode = selectVideoMode(input.inputAssets ?? []);
+  const modeLabel = mode === "frames" ? " · keyframes" : mode === "references" ? " · references" : "";
   return {
     amountUsd: amount,
     currency: "USD",
-    breakdown: `${duration}s${resolution !== "default" ? ` · ${resolution}` : ""}${hasImageInput ? " · image input" : ""} × $${formatRate(rate)}/s${audioOn && audioRate > 0 ? " (incl. audio surcharge)" : ""}`,
+    breakdown: `${duration}s${resolution !== "default" ? ` · ${resolution}` : ""}${modeLabel} × $${formatRate(rate)}/s${imageFee ? ` + $${formatRate(imageFee)} for extra images` : ""}`,
     pricingAsOf: model.pricingAsOf ?? PRICING_AS_OF,
     pricingNote: PRICING_NOTE,
+    source: "catalog",
   };
 }
 

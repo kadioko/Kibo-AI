@@ -36,7 +36,28 @@ export function ViewerModal({
       .getAssets(g.id)
       .then((r) => setAssets(r.assets))
       .catch(() => {});
-  }, [g.id]);
+  }, [g.id, g.status]);
+
+  const inProgress = g.status === "queued" || g.status === "processing";
+  useEffect(() => {
+    if (!inProgress) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const { generation: fresh } = await api.getGeneration(g.id);
+        if (active && fresh.status !== g.status) onChanged(fresh);
+      } catch {
+        // A transient status error can recover on the next poll.
+      }
+      if (active) timer = setTimeout(poll, 4000);
+    }
+    void poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [g.id, g.status, inProgress, onChanged]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -71,6 +92,18 @@ export function ViewerModal({
       onClose();
     } catch (e) {
       alert(e instanceof Error ? e.message : "Delete failed");
+      setBusy(false);
+    }
+  }
+
+  async function cancel() {
+    setBusy(true);
+    try {
+      const { generation: cancelled } = await api.cancelGeneration(g.id);
+      onChanged(cancelled);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Cancellation failed");
+    } finally {
       setBusy(false);
     }
   }
@@ -113,7 +146,7 @@ export function ViewerModal({
                 <img src={current.url} alt={g.prompt} className="max-h-[60vh] w-full object-contain" />
               )
             ) : (
-              <p className="text-sm text-faint">No stored file yet.</p>
+              <p className="text-sm text-faint">{inProgress ? "Waiting for the video or image…" : "No stored file yet."}</p>
             )}
           </div>
 
@@ -153,6 +186,20 @@ export function ViewerModal({
             </div>
 
             <div className="grid grid-cols-2 gap-2">
+              {g.status === "queued" && (
+                <button type="button" disabled={busy} onClick={() => void cancel()}
+                  className="col-span-2 rounded-xl border border-edge px-3 py-2 text-sm hover:border-faint disabled:opacity-50">
+                  Cancel queued job
+                </button>
+              )}
+              {current?.url && g.status === "completed" && (
+                <Link
+                  href={`/create?useAsset=${encodeURIComponent(current.id)}`}
+                  className="col-span-2 rounded-xl border border-accent px-3 py-2 text-center text-sm font-medium text-accent hover:bg-accent/10"
+                >
+                  Use in a video
+                </Link>
+              )}
               {current?.url && (
                 <a
                   href={current.url}

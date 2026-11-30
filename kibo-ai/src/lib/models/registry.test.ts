@@ -80,6 +80,44 @@ describe("buildPlatformBody", () => {
     expect(body.image_url).toBe("https://example.com/frame.png");
   });
 
+  it("sends all three MAGI-2 reference types and retains a zero seed", () => {
+    const { endpoint, body } = buildPlatformBody({
+      model: "magi-2",
+      generationType: "video",
+      prompt: "",
+      inputAssets: [
+        { role: "reference", url: "https://example.com/look.png" },
+        { role: "video", url: "https://example.com/motion.mp4" },
+        { role: "audio", url: "https://example.com/sound.wav" },
+      ],
+      settings: { duration: 30, aspectRatio: "9:16", generateAudio: false, seed: 0 },
+    });
+    expect(endpoint).toBe("sand/magi-2/reference-to-video");
+    expect(body).toEqual({
+      image_urls: ["https://example.com/look.png"],
+      video_urls: ["https://example.com/motion.mp4"],
+      audio_urls: ["https://example.com/sound.wav"],
+      duration: 30,
+      resolution: "1080p",
+      aspect_ratio: "9:16",
+      generate_audio: false,
+      seed: 0,
+    });
+  });
+
+  it("routes a MiniMax last frame without a start frame to image-to-video", () => {
+    const { endpoint, body } = buildPlatformBody({
+      model: "minimax-h3-lite",
+      generationType: "video",
+      prompt: "Push in to this composition",
+      inputAssets: [{ role: "end", url: "https://example.com/end.png" }],
+      settings: { duration: 7, resolution: "768P" },
+    });
+    expect(endpoint).toBe("minimax/h3-lite/image-to-video");
+    expect(body).toMatchObject({ end_image_url: "https://example.com/end.png", duration: 7, resolution: "768P" });
+    expect(body).not.toHaveProperty("image_url");
+  });
+
   it("throws for unknown models", () => {
     expect(() =>
       buildPlatformBody({ model: "nope", generationType: "image", prompt: "x", settings: {} }),
@@ -137,7 +175,7 @@ describe("estimateModelCost", () => {
     expect(estimate.breakdown).toContain("2k");
   });
 
-  it("uses the image-input tier when a video model publishes one", () => {
+  it("prices Wan 3.0 keyframes at the base rate and video references at the video tier", () => {
     const text = estimateModelCost({
       model: "wan-3",
       generationType: "video",
@@ -151,8 +189,16 @@ describe("estimateModelCost", () => {
       inputAssets: [{ role: "start", url: "https://example.com/frame.png" }],
       settings: { duration: "5", resolution: "720p" },
     });
-    expect(text.amountUsd).toBe(0.5);
-    expect(image.amountUsd).toBe(0.3);
+    const video = estimateModelCost({
+      model: "wan-3",
+      generationType: "video",
+      prompt: "x",
+      inputAssets: [{ role: "video", url: "https://example.com/clip.mp4", durationSeconds: 10 }],
+      settings: { duration: 5, resolution: "720p" },
+    });
+    expect(text.amountUsd).toBe(0.375);
+    expect(image.amountUsd).toBe(0.375);
+    expect(video.amountUsd).toBe(0.7465);
   });
 
   it("lists free mock models for testing", () => {

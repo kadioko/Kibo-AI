@@ -8,11 +8,14 @@ export async function GET() {
   return NextResponse.json({
     models: MODELS.filter((m) => m.provider !== "mock" || showMock).map((m) => ({
       id: m.id,
+      provider: m.provider,
       label: m.label,
       blurb: m.blurb,
       generationType: m.capabilities.generationType,
       capabilities: m.capabilities,
       mediaRoles: m.mediaRoles,
+      videoInputs: m.videoInputs,
+      promptMaxLength: m.promptMaxLength,
       settings: m.settings,
       endpoints: m.endpoints,
       pricing: m.pricing,

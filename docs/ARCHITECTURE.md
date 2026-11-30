@@ -37,26 +37,25 @@ server-side provider code.
 
 ## Generation lifecycle
 
-1. The user selects a model, supplies a prompt, optional settings, and optional
-   uploaded reference media.
+1. The user selects a model and a workflow, then sets duration and framing.
 2. Reference media is uploaded to the public `kibo-inputs` bucket with a signed
    upload URL. Its unguessable public URL is supplied to the provider when the
-   chosen model supports that media role.
+   chosen model supports that media role. Library inputs keep a stable output
+   ID and get a fresh signed URL after the generation access check.
 3. `POST /api/generations` validates the request with Zod, applies rate
    limiting, derives safe/default settings from the model registry, calculates
-   a configuration-specific public-rate estimate, and verifies the personal or
+   a quote using Higgsfield's numeric estimate or the catalog rates, and verifies the personal or
    team credit balance before submitting the job through the server-side
    provider. The estimate is locked on the generation row at submission.
 4. The provider request ID and initial state are persisted in `generations`.
 5. The client polls `GET /api/generations/[id]`. For non-terminal jobs, the
    server queries Higgsfield and updates the stored state.
 6. On completion, output files are copied from the provider CDN into the
-   private `kibo-outputs` bucket. An idempotent `generation_assets` record,
-   `usage_logs` record, final `actual_cost`, and personal or team wallet debit
-   are created from the locked quote. The provider completion API does not
-   return an invoice amount, so provider account discounts may differ.
+   private `kibo-outputs` bucket. The service records the saved estimate in
+   the appropriate wallet and usage log before marking the job completed.
+   Unique constraints make retries safe if a poll stops partway through.
 7. The API serializes private storage paths into seven-day signed URLs for the
-   authenticated owner.
+   authenticated owner or authorized team member.
 
 ## Data model
 

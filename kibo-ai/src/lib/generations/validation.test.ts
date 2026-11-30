@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyBrand, type ApiBrand } from "../api";
-import { createGenerationSchema } from "./validation";
+import { createGenerationSchema, validateGeneration } from "./validation";
 
 const brand = {
   id: "b1",
@@ -61,5 +61,33 @@ describe("createGenerationSchema", () => {
       prompt: "x",
     });
     expect(parsed.success).toBe(true);
+  });
+
+  it("rejects inputs that would otherwise be lost in a different provider workflow", () => {
+    const request = createGenerationSchema.parse({
+      model: "magi-2",
+      generationType: "video",
+      inputAssets: [
+        { role: "start", url: "https://example.com/start.png" },
+        { role: "video", url: "https://example.com/motion.mp4" },
+      ],
+    });
+    expect(() => validateGeneration(request)).toThrow(/either keyframes or reference media/);
+  });
+
+  it("rejects fractional output lengths and overlong reference clips", () => {
+    const request = createGenerationSchema.parse({
+      model: "wan-3",
+      generationType: "video",
+      prompt: "Pan across the valley",
+      settings: { duration: 4.5 },
+    });
+    expect(() => validateGeneration(request)).toThrow(/whole seconds/);
+    request.settings.duration = 4;
+    request.inputAssets = [
+      { role: "video", url: "https://example.com/first.mp4", durationSeconds: 20 },
+      { role: "video", url: "https://example.com/second.mp4", durationSeconds: 11 },
+    ];
+    expect(() => validateGeneration(request)).toThrow(/total up to 30 seconds/);
   });
 });

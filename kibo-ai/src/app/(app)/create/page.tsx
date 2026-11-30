@@ -3,25 +3,51 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, applyBrand, formatUsd, uploadFile, type ApiBrand, type ApiGeneration, type ApiModel, type ApiProject } from "@/lib/api";
+import {
+  api, ApiRequestError, applyBrand, formatUsd, generationCostSummary, uploadFile,
+  type ApiBrand, type ApiGeneration, type ApiLibraryAsset, type ApiModel, type ApiProject,
+} from "@/lib/api";
+import { MediaInputs, mediaKey, type MediaSelection } from "@/components/media-inputs";
+import { mediaError, needsPrompt, rolesForVideoMode, selectVideoMode, supportsVideoMode } from "@/lib/models/media";
+import { MEDIA_ROLES, type MediaRole, type VideoMode } from "@/lib/models/types";
+import type { CostEstimate } from "@/lib/providers/types";
 
-type Role = "start" | "end" | "reference" | "video" | "audio";
+const VIDEO_MODES: { id: VideoMode; label: string; hint: string }[] = [
+  { id: "prompt", label: "Text prompt", hint: "Describe a new shot from scratch." },
+  { id: "frames", label: "Keyframes", hint: "Animate a still or guide the shot with an end frame." },
+  { id: "references", label: "Mixed references", hint: "Guide the shot with images, motion clips or audio." },
+];
 
-const ROLE_LABEL: Record<Role, string> = {
-  start: "Start frame",
-  end: "End frame",
-  reference: "Reference",
-  video: "Video",
-  audio: "Audio",
-};
+function inspectDuration(url: string, role: MediaRole): Promise<number | undefined> {
+  if (role !== "video" && role !== "audio") return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const media = document.createElement(role === "video" ? "video" : "audio");
+    function finish(seconds?: number) {
+      clearTimeout(timeout);
+      media.onloadedmetadata = null;
+      media.onerror = null;
+      media.removeAttribute("src");
+      media.load();
+      resolve(seconds);
+    }
+    const timeout = setTimeout(() => finish(), 3500);
+    media.preload = "metadata";
+    media.onloadedmetadata = () => finish(Number.isFinite(media.duration) && media.duration > 0 ? media.duration : undefined);
+    media.onerror = () => finish();
+    media.src = url;
+  });
+}
 
-const ACCEPT: Record<Role, string> = {
-  start: "image/jpeg,image/png,image/webp,image/gif",
-  end: "image/jpeg,image/png,image/webp,image/gif",
-  reference: "image/jpeg,image/png,image/webp,image/gif",
-  video: "video/mp4",
-  audio: "audio/wav,audio/x-wav,audio/mpeg",
-};
+async function librarySelection(role: MediaRole, asset: ApiLibraryAsset): Promise<MediaSelection> {
+  return {
+    role,
+    assetId: asset.id,
+    previewUrl: asset.url,
+    contentType: asset.mimeType,
+    name: asset.name,
+    durationSeconds: await inspectDuration(asset.url, role),
+  };
+}
 
 /** Stop auto-polling a single generation after this long (it still lands). */
 const POLL_DEADLINE_MS = 10 * 60_000;
@@ -40,35 +66,38 @@ function CreateStudio() {
   const [negativePrompt, setNegativePrompt] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [settings, setSettings] = useState<Record<string, Record<string, unknown>>>({});
-  const [assets, setAssets] = useState<Array<{ url: string; role: Role }>>([]);
+  const [assets, setAssets] = useState<MediaSelection[]>([]);
+  const [videoMode, setVideoMode] = useState<VideoMode>("prompt");
   const [projects, setProjects] = useState<ApiProject[]>([]);
   const [projectId, setProjectId] = useState("");
   const [brands, setBrands] = useState<ApiBrand[]>([]);
   const [brandId, setBrandId] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [templateName, setTemplateName] = useState("");
-  const [estimate, setEstimate] = useState<{
-    amountUsd: number;
-    breakdown?: string;
-    pricingAsOf?: string;
-    pricingNote?: string;
-  } | null>(null);
+  const [quote, setQuote] = useState<{ key: string; attempt: number; estimate?: CostEstimate; error?: string } | null>(null);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [reviewingRetry, setReviewingRetry] = useState(false);
   const [live, setLive] = useState<ApiGeneration | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [improving, setImproving] = useState(false);
   const [improveNote, setImproveNote] = useState<string | null>(null);
-  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  // React StrictMode (dev) mounts, unmounts and remounts: without this guard
-  // the ?regenerate= auto-submit would bill twice.
+  const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollVersion = useRef(0);
+  const uploadLock = useRef(false);
+  const submitLock = useRef(false);
   const initRan = useRef(false);
 
   const model = useMemo(() => models.find((m) => m.id === modelId), [models, modelId]);
   const typeModels = useMemo(() => models.filter((m) => m.generationType === type), [models, type]);
   const values = settings[modelId] ?? {};
+  const activeRoles = type === "video" ? rolesForVideoMode(videoMode) : MEDIA_ROLES;
+  const activeAssets = assets.filter(({ role }) => activeRoles.includes(role));
+  const promptRequired = !model || type === "image" || needsPrompt(model, videoMode);
   const brand = useMemo(() => brands.find((b) => b.id === brandId), [brands, brandId]);
   /** Prompt actually sent: user words wrapped with the brand's context. */
   const composedPrompt = useMemo(
@@ -77,7 +106,8 @@ function CreateStudio() {
   );
 
   const stopPolling = useCallback(() => {
-    if (pollTimer.current) clearInterval(pollTimer.current);
+    pollVersion.current += 1;
+    if (pollTimer.current) clearTimeout(pollTimer.current);
     pollTimer.current = null;
   }, []);
 
@@ -98,42 +128,52 @@ function CreateStudio() {
         const regenId = searchParams.get("regenerate");
         const templateParam = searchParams.get("template");
         const presetModel = searchParams.get("model");
+        const useAsset = searchParams.get("useAsset");
         const sourceId = regenId ?? reuseId;
-        if (sourceId) {
+        if (useAsset) {
+          try {
+            const { asset } = await api.libraryAsset(useAsset);
+            const isClip = asset.generationType === "video";
+            const role = isClip ? "video" : "start";
+            setAssets([await librarySelection(role, asset)]);
+            setType("video");
+            setModelId(isClip ? "wan-3" : "minimax-h3-lite");
+            setVideoMode(isClip ? "references" : "frames");
+          } catch (e) {
+            setError(e instanceof Error ? e.message : "Could not use this file.");
+            setType("video");
+            setModelId("minimax-h3-lite");
+          }
+        } else if (sourceId) {
           try {
             const { generation } = await api.getGeneration(sourceId);
+            const restored = await Promise.all(generation.input_assets.map(async (asset) => {
+              if (!asset.assetId) return asset;
+              const restoredAsset = await api.libraryAsset(asset.assetId).catch(() => null);
+              return restoredAsset ? { ...asset, previewUrl: restoredAsset.asset.url } : asset;
+            }));
             setType(generation.generation_type);
             setModelId(generation.model);
+            setAssets(restored);
+            setVideoMode(selectVideoMode(restored));
             setPrompt(stripBrandBlock(generation.prompt));
             setNegativePrompt(generation.negative_prompt ?? "");
-            setSettings((s) => ({ ...s, [generation.model]: generation.settings }));
+            const entry = m.models.find((x) => x.id === generation.model);
+            const savedSettings = { ...generation.settings };
+            if (entry?.settings.duration?.type === "range" && savedSettings.duration !== undefined) {
+              savedSettings.duration = Number(savedSettings.duration);
+            }
+            setSettings((s) => ({ ...s, [generation.model]: savedSettings }));
             setProjectId(generation.project_id ?? "");
             if (generation.brand_id) setBrandId(generation.brand_id);
             if (generation.template_id) {
               setTemplateId(generation.template_id);
               void api.getTemplate(generation.template_id).then((r) => setTemplateName(r.template.name)).catch(() => {});
             }
-            if (regenId) {
-              const entry = m.models.find((x) => x.id === generation.model);
-              if (entry) {
-                await submitAndWatch({
-                  model: entry,
-                  generationType: generation.generation_type,
-                  prompt: generation.prompt,
-                  negativePrompt: generation.negative_prompt ?? undefined,
-                  projectId: generation.project_id ?? undefined,
-                  brandId: generation.brand_id ?? undefined,
-                  templateId: generation.template_id ?? undefined,
-                  inputAssets: generation.input_assets.map((a) => ({
-                    url: a.url,
-                    role: a.role as Role,
-                  })),
-                  settings: generation.settings,
-                });
-              }
-            }
-          } catch {
-            // Fall through to defaults.
+            setReviewingRetry(Boolean(regenId));
+          } catch (e) {
+            setError(e instanceof Error ? e.message : "Could not load the generation.");
+            setModelId(m.models[0]?.id ?? "");
           }
         } else if (templateParam) {
           try {
@@ -161,6 +201,11 @@ function CreateStudio() {
                   entry.settings.duration.values.includes(String(template.duration_seconds))
                 ) {
                   next.duration = String(template.duration_seconds);
+                }
+                if (template.duration_seconds != null && entry.settings.duration?.type === "range" &&
+                    Number.isInteger(template.duration_seconds) && template.duration_seconds >= entry.settings.duration.min &&
+                    template.duration_seconds <= entry.settings.duration.max) {
+                  next.duration = template.duration_seconds;
                 }
                 return { ...s, [entry.id]: next };
               });
@@ -190,126 +235,156 @@ function CreateStudio() {
       const first = models.find((m) => m.generationType === next);
       setModelId(first ? first.id : "");
       setAssets([]);
+      setVideoMode("prompt");
+      setError(null);
     }
   }
 
-  // Debounced cost estimate (brand context included — it ships in the
-  // final prompt). State only changes inside the timeout callback.
+  function chooseModel(next: ApiModel) {
+    setModelId(next.id);
+    if (type === "video" && !supportsVideoMode(next, videoMode)) setVideoMode("prompt");
+    setPickerOpen(false);
+    setQuery("");
+    setError(null);
+  }
+
+  const mediaProblem = model && mediaError(model, activeAssets, type === "video");
+  const formProblem = mediaProblem ||
+    (promptRequired && !composedPrompt.trim() ? "Write a prompt to generate." : null) ||
+    (type === "video" && videoMode !== "prompt" && activeAssets.length === 0
+      ? videoMode === "frames" ? "Add a keyframe to continue." : "Add at least one reference to continue."
+      : null) ||
+    (composedPrompt.trim().length > (model?.promptMaxLength ?? 5000) ? "Shorten the prompt to fit this model." : null);
+  const quoteKey = model && !formProblem ? JSON.stringify({
+    provider: model.provider,
+    model: model.id,
+    generationType: type,
+    prompt: composedPrompt.trim(),
+    negativePrompt: model.capabilities.negativePrompt ? negativePrompt.trim() || undefined : undefined,
+    inputAssets: activeAssets.map(({ previewUrl: _previewUrl, ...asset }) => {
+      void _previewUrl;
+      return asset;
+    }),
+    settings: values,
+  }) : "";
+  const currentQuote = quote?.key === quoteKey && quote.attempt === quoteAttempt ? quote : null;
+  const estimate = currentQuote?.estimate;
+
+  // Match a quote to the exact request. Discard a response for an older draft.
   useEffect(() => {
-    if (!model) return;
+    if (!quoteKey || uploading) return;
+    const controller = new AbortController();
     const t = setTimeout(async () => {
-      if (!composedPrompt.trim()) {
-        setEstimate(null);
-        return;
-      }
       try {
-        const res = await api.estimate({
-          model: model.id,
-          generationType: type,
-          prompt: composedPrompt.trim(),
-          negativePrompt: negativePrompt.trim() || undefined,
-          inputAssets: assets,
-          settings: values,
-        });
-        setEstimate(res.estimate);
-      } catch {
-        setEstimate(null);
+        const res = await api.estimate(JSON.parse(quoteKey), controller.signal);
+        if (!controller.signal.aborted) setQuote({ key: quoteKey, attempt: quoteAttempt, estimate: res.estimate });
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          setQuote({ key: quoteKey, attempt: quoteAttempt, error: e instanceof Error ? e.message : "Could not get a quote." });
+        }
       }
-    }, 500);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modelId, type, prompt, brandId, negativePrompt, assets, JSON.stringify(values)]);
+    }, 600);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
+  }, [quoteKey, quoteAttempt, uploading]);
 
   function setValue(key: string, value: unknown) {
     setSettings((s) => ({ ...s, [modelId]: { ...(s[modelId] ?? {}), [key]: value } }));
   }
 
-  function withDefaults(m: ApiModel): Record<string, unknown> {
-    const out: Record<string, unknown> = {};
-    for (const [k, f] of Object.entries(m.settings)) {
-      const v = values[k] ?? (f.type === "integer" ? "" : f.default);
-      if (v !== "") out[k] = v;
-    }
-    return out;
-  }
-
-  async function addFiles(role: Role, files: FileList | null) {
-    if (!files || files.length === 0 || !model) return;
+  async function addFiles(role: MediaRole, files: File[]) {
+    if (!files.length || !model || uploadLock.current) return;
     const cap = model.mediaRoles[role] ?? 0;
-    const existing = assets.filter((a) => a.role === role).length;
+    const existing = activeAssets.filter((a) => a.role === role).length;
     const room = Math.max(0, cap - existing);
     if (room === 0) return;
+    uploadLock.current = true;
     setUploading(true);
     setError(null);
     try {
-      const picked = [...files].slice(0, room);
-      const urls = await Promise.all(picked.map((f) => uploadFile(f)));
-      setAssets((a) => [...a, ...urls.map((url) => ({ url, role }))]);
+      const additions: MediaSelection[] = [];
+      for (const file of files.slice(0, room)) {
+        const localUrl = URL.createObjectURL(file);
+        let durationSeconds: number | undefined;
+        try {
+          durationSeconds = await inspectDuration(localUrl, role);
+        } finally {
+          URL.revokeObjectURL(localUrl);
+        }
+        const details = { role, name: file.name.slice(-180), durationSeconds };
+        const problem = mediaError(model, [...activeAssets, ...additions, details], type === "video");
+        // An end frame can be attached first, with the start added before submitting.
+        if (problem && !(role === "end" && !activeAssets.some((asset) => asset.role === "start"))) {
+          throw new Error(problem);
+        }
+        const uploaded = await uploadFile(file, role);
+        const asset = { ...details, ...uploaded };
+        additions.push(asset);
+        setAssets((previous) => [...previous, asset]);
+      }
+      if (files.length > room) setError(`Added ${room} file${room === 1 ? "" : "s"}. This input is full.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed");
     } finally {
+      uploadLock.current = false;
       setUploading(false);
     }
   }
 
-  interface SubmitInput {
-    model: ApiModel;
-    generationType: "image" | "video";
-    prompt: string;
-    negativePrompt?: string;
-    projectId?: string;
-    brandId?: string;
-    templateId?: string;
-    inputAssets: Array<{ url: string; role: Role }>;
-    settings: Record<string, unknown>;
+  async function addLibraryFile(role: MediaRole, file: ApiLibraryAsset) {
+    if (!model || uploadLock.current) throw new Error("Wait for the other media to finish.");
+    uploadLock.current = true;
+    setUploading(true);
+    try {
+      const asset = await librarySelection(role, file);
+      if (activeAssets.some((existing) => mediaKey(existing) === mediaKey(asset))) {
+        throw new Error("This file is already attached.");
+      }
+      const media = [...activeAssets, asset];
+      const problem = mediaError(model, media, type === "video");
+      if (problem && !(role === "end" && !activeAssets.some((item) => item.role === "start"))) {
+        throw new Error(problem);
+      }
+      setAssets((previous) => [...previous, asset]);
+      setError(null);
+    } finally {
+      uploadLock.current = false;
+      setUploading(false);
+    }
   }
 
   function watchLive(id: string) {
     stopPolling();
+    const version = pollVersion.current;
     const startedAt = Date.now();
-    pollTimer.current = setInterval(async () => {
+    async function poll() {
+      if (pollVersion.current !== version) return;
       if (Date.now() - startedAt > POLL_DEADLINE_MS) {
         stopPolling();
+        submitLock.current = false;
         setSubmitting(false);
-        setError("Still working after 10 minutes — it will land in your library when done.");
+        setError("This job is still in progress. Open it in Library to check its status.");
         return;
       }
       try {
         const { generation: fresh } = await api.getGeneration(id);
+        if (pollVersion.current !== version) return;
         setLive(fresh);
         if (fresh.status === "completed" || fresh.status === "failed" || fresh.status === "cancelled") {
           stopPolling();
+          submitLock.current = false;
           setSubmitting(false);
           if (fresh.status === "failed") setError(fresh.error ?? "Generation failed");
+          return;
         }
       } catch {
         // Keep polling.
       }
-    }, 4000);
-  }
-
-  async function submitAndWatch(input: SubmitInput) {
-    setSubmitting(true);
-    setError(null);
-    setLive(null);
-    try {
-      const { generation } = await api.createGeneration({
-        model: input.model.id,
-        generationType: input.generationType,
-        prompt: input.prompt.trim(),
-        negativePrompt: input.negativePrompt?.trim() || undefined,
-        projectId: input.projectId || undefined,
-        brandId: input.brandId || undefined,
-        templateId: input.templateId || undefined,
-        inputAssets: input.inputAssets,
-        settings: input.settings,
-      });
-      setLive(generation);
-      watchLive(generation.id);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Generation failed");
-      setSubmitting(false);
+      if (pollVersion.current === version) pollTimer.current = setTimeout(poll, 4000);
     }
+    pollTimer.current = setTimeout(poll, 4000);
   }
 
   async function improvePrompt() {
@@ -334,18 +409,45 @@ function CreateStudio() {
     }
   }
   async function generate() {
-    if (!model || !prompt.trim() || submitting) return;
-    await submitAndWatch({
-      model,
-      generationType: type,
-      prompt: composedPrompt,
-      negativePrompt: negativePrompt || undefined,
-      projectId: projectId || undefined,
-      brandId: brandId || undefined,
-      templateId: templateId || undefined,
-      inputAssets: assets,
-      settings: withDefaults(model),
-    });
+    if (!quoteKey || !estimate || uploadLock.current || submitLock.current) return;
+    submitLock.current = true;
+    setSubmitting(true);
+    setError(null);
+    setLive(null);
+    try {
+      const { generation } = await api.createGeneration({
+        ...JSON.parse(quoteKey),
+        projectId: projectId || undefined,
+        brandId: brandId || undefined,
+        templateId: templateId || undefined,
+        maxPriceUsd: estimate.amountUsd,
+      });
+      setLive(generation);
+      setReviewingRetry(false);
+      watchLive(generation.id);
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.status === 409) setQuoteAttempt((previous) => previous + 1);
+      setError(e instanceof Error ? e.message : "Generation failed");
+      submitLock.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function cancelLive() {
+    if (!live || cancelling) return;
+    setCancelling(true);
+    setError(null);
+    try {
+      const { generation } = await api.cancelGeneration(live.id);
+      stopPolling();
+      submitLock.current = false;
+      setSubmitting(false);
+      setLive(generation);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not cancel the generation.");
+    } finally {
+      setCancelling(false);
+    }
   }
 
   const filtered = query.trim()
@@ -353,6 +455,11 @@ function CreateStudio() {
         `${m.label} ${m.blurb}`.toLowerCase().includes(query.trim().toLowerCase()),
       )
     : typeModels;
+  const wan = typeModels.find(({ id }) => id === "wan-3");
+  const mediaSlots = model ? activeRoles
+    .map((role) => ({ role, limit: model.mediaRoles[role] ?? 0 }))
+    .filter(({ role, limit }) => limit > 0 || activeAssets.some((asset) => asset.role === role)) : [];
+  const cost = live ? generationCostSummary(live) : null;
 
   if (models.length === 0) {
     return (
@@ -368,7 +475,7 @@ function CreateStudio() {
     <div className="mx-auto w-full max-w-3xl space-y-5">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Create</h1>
-        <p className="mt-1 text-sm text-mute">Pick a medium, a model, and describe the shot.</p>
+        <p className="mt-1 text-sm text-mute">Create from a prompt or guide the shot with media.</p>
       </div>
 
       {/* Image / Video toggle */}
@@ -377,6 +484,7 @@ function CreateStudio() {
           <button
             key={t}
             type="button"
+            disabled={uploading}
             onClick={() => switchType(t)}
             className={`rounded-xl px-4 py-2.5 text-sm font-medium capitalize transition ${
               type === t ? "bg-accent text-accent-ink" : "text-mute hover:text-ink"
@@ -391,6 +499,7 @@ function CreateStudio() {
       <div className="relative">
         <button
           type="button"
+          disabled={uploading}
           onClick={() => setPickerOpen((v) => !v)}
           aria-expanded={pickerOpen}
           className="flex w-full items-center justify-between rounded-2xl border border-edge bg-panel px-4 py-3 text-left transition hover:border-faint"
@@ -417,12 +526,7 @@ function CreateStudio() {
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => {
-                    setModelId(m.id);
-                    setAssets([]);
-                    setPickerOpen(false);
-                    setQuery("");
-                  }}
+                  onClick={() => chooseModel(m)}
                   className={`w-full rounded-xl px-3 py-2.5 text-left transition hover:bg-panel ${
                     m.id === modelId ? "bg-panel" : ""
                   }`}
@@ -439,8 +543,31 @@ function CreateStudio() {
         )}
       </div>
 
+      {type === "video" && model && (
+        <section className="rounded-2xl border border-edge bg-panel p-4">
+          <h2 className="mb-2 text-sm font-semibold">Video workflow</h2>
+          <div className="grid gap-1 rounded-xl bg-panel-2 p-1 sm:grid-cols-3" aria-label="Video workflow">
+            {VIDEO_MODES.filter(({ id }) => supportsVideoMode(model, id)).map(({ id, label }) => (
+              <button
+                key={id} type="button" aria-pressed={videoMode === id} disabled={uploading}
+                onClick={() => { setVideoMode(id); setError(null); }}
+                className={`rounded-lg px-2 py-2 text-sm font-medium transition disabled:opacity-50 ${videoMode === id ? "bg-accent text-accent-ink" : "text-mute hover:text-ink"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-mute">{VIDEO_MODES.find(({ id }) => id === videoMode)?.hint}</p>
+        </section>
+      )}
+
       {/* Prompt */}
       <div className="rounded-2xl border border-edge bg-panel p-4">
+        {reviewingRetry && (
+          <p className="mb-3 rounded-xl bg-accent/10 px-3 py-2 text-sm">
+            Review the settings and price before generating again.
+          </p>
+        )}
         {templateName && (
           <div className="mb-3 flex items-center justify-between rounded-xl bg-accent/10 px-3 py-2 text-sm">
             <span>
@@ -459,16 +586,20 @@ function CreateStudio() {
             </button>
           </div>
         )}
+        <label className="mb-1 block text-sm font-medium" htmlFor="studio-prompt">
+          Prompt {!promptRequired && <span className="font-normal text-mute">(optional)</span>}
+        </label>
         <textarea
+          id="studio-prompt"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           rows={4}
+          maxLength={model?.promptMaxLength ?? 5000}
           placeholder={
             type === "image"
               ? "Describe the image — subject, style, light, lens…"
               : "Describe the shot — subject, camera move, light, pacing…"
           }
-          aria-label="Prompt"
           className="w-full resize-y bg-transparent text-[15px] leading-relaxed outline-none placeholder:text-faint"
         />
         <div className="mt-2 flex items-center gap-2">
@@ -549,57 +680,19 @@ function CreateStudio() {
         )}
       </div>
 
-      {/* Reference media */}
-      {model && Object.keys(model.mediaRoles).length > 0 && (
-        <div className="rounded-2xl border border-edge bg-panel p-4">
-          <p className="mb-3 text-sm font-medium">Reference media</p>
-          <div className="space-y-3">
-            {(Object.entries(model.mediaRoles) as Array<[Role, number]>).map(([role, cap]) => {
-              const attached = assets.filter((a) => a.role === role);
-              return (
-                <div key={role}>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <span className="text-xs text-mute">
-                      {ROLE_LABEL[role]} ({attached.length}/{cap})
-                    </span>
-                    <label
-                      className={`cursor-pointer rounded-lg border border-edge px-2.5 py-1 text-xs transition hover:border-faint ${
-                        uploading || attached.length >= cap ? "pointer-events-none opacity-40" : ""
-                      }`}
-                    >
-                      + Add
-                      <input
-                        type="file"
-                        hidden
-                        multiple
-                        accept={ACCEPT[role]}
-                        onChange={(e) => void addFiles(role, e.target.files)}
-                      />
-                    </label>
-                  </div>
-                  {attached.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {attached.map((a) => (
-                        <div key={a.url} className="relative h-16 w-16 overflow-hidden rounded-xl border border-edge">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={a.url} alt={ROLE_LABEL[role]} className="h-full w-full object-cover" />
-                          <button
-                            type="button"
-                            aria-label="Remove"
-                            onClick={() => setAssets((prev) => prev.filter((x) => x.url !== a.url))}
-                            className="absolute right-0.5 top-0.5 rounded-md bg-black/70 px-1 text-xs"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
+      {mediaSlots.length > 0 && (
+        <MediaInputs
+          slots={mediaSlots} assets={activeAssets} uploading={uploading}
+          onUpload={addFiles} onLibraryPick={addLibraryFile}
+          onRemove={(asset) => setAssets((previous) => previous.filter((item) => mediaKey(item) !== mediaKey(asset)))}
+        >
+          {type === "video" && videoMode === "references" && !model?.mediaRoles.video && wan && (
+            <button type="button" disabled={uploading} onClick={() => chooseModel(wan)}
+              className="mt-3 text-sm font-medium text-accent hover:brightness-110 disabled:opacity-40">
+              Switch to Wan 3.0 to use video references
+            </button>
+          )}
+        </MediaInputs>
       )}
 
       {/* Dynamic model settings */}
@@ -633,16 +726,19 @@ function CreateStudio() {
                   </button>
                 );
               }
-              if (field.type === "enum") {
+              if (field.type === "enum" || (field.type === "range" && key === "duration")) {
+                const choices = field.type === "enum"
+                  ? field.values
+                  : Array.from({ length: field.max - field.min + 1 }, (_, i) => String(field.min + i));
                 return (
                   <label key={key} className="block rounded-xl border border-edge bg-panel-2 px-3 py-2">
                     <span className="block text-[11px] uppercase tracking-wide text-faint">{label}</span>
                     <select
                       value={String(value)}
-                      onChange={(e) => setValue(key, e.target.value)}
+                      onChange={(e) => setValue(key, field.type === "range" ? Number(e.target.value) : e.target.value)}
                       className="w-full bg-transparent py-1 text-sm outline-none"
                     >
-                      {field.values.map((v) => (
+                      {choices.map((v) => (
                         <option key={v} value={v} className="bg-panel-2">
                           {key === "duration" ? `${v}s` : v}
                         </option>
@@ -695,17 +791,31 @@ function CreateStudio() {
       {/* Cost + Generate */}
       <div className="rounded-2xl border border-edge bg-panel p-4">
         <div className="mb-3 flex items-center justify-between">
-          <span className="text-sm text-mute">Estimated provider cost</span>
-          <span className="text-xl font-bold tabular-nums">
-            {estimate ? formatUsd(estimate.amountUsd) : "—"}
+          <span className="text-sm text-mute">{estimate?.source === "higgsfield" ? "Higgsfield quote" : "Estimated provider cost"}</span>
+          <span className="text-xl font-bold tabular-nums" aria-live="polite">
+            {estimate ? formatUsd(estimate.amountUsd) : quoteKey && !currentQuote ? "…" : "—"}
           </span>
         </div>
         {estimate?.breakdown && <p className="mb-3 text-xs text-faint">{estimate.breakdown}</p>}
         {estimate?.pricingNote && (
           <p className="mb-3 text-xs text-faint">
-            Catalog snapshot{estimate.pricingAsOf ? ` ${estimate.pricingAsOf}` : ""}. {estimate.pricingNote}
-            {" "}Completed runs retain this quote; Higgsfield does not return an exact invoice charge per generation.
+            {estimate.pricingAsOf ? `Catalog checked ${estimate.pricingAsOf}. ` : ""}{estimate.pricingNote}
           </p>
+        )}
+        {formProblem && <p className="mb-3 text-xs text-mute">{formProblem}</p>}
+        {currentQuote?.error && (
+          <div className="mb-3 space-y-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300" role="alert">
+            <p>{currentQuote.error}</p>
+            {modelId === "magi-2" && wan ? (
+              <button type="button" onClick={() => chooseModel(wan)} className="font-medium text-accent">
+                Switch to Wan 3.0
+              </button>
+            ) : (
+              <button type="button" onClick={() => setQuoteAttempt((n) => n + 1)} className="font-medium text-accent">
+                Refresh quote
+              </button>
+            )}
+          </div>
         )}
         {error && (
           <p role="alert" className="mb-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
@@ -714,15 +824,11 @@ function CreateStudio() {
         )}
         <button
           type="button"
-          disabled={!prompt.trim() || submitting || uploading}
+          disabled={!estimate || submitting || uploading}
           onClick={generate}
           className="w-full rounded-xl bg-accent px-4 py-3 text-sm font-bold text-accent-ink transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {!prompt.trim()
-            ? "Write a prompt first"
-            : submitting
-              ? "Generating…"
-              : `✦ Generate${estimate ? ` · ${formatUsd(estimate.amountUsd)}` : ""}`}
+          {submitting ? "Generating…" : estimate ? `✦ Generate · ${formatUsd(estimate.amountUsd)}` : "Generate"}
         </button>
       </div>
 
@@ -741,7 +847,7 @@ function CreateStudio() {
                       ? "Generating…"
                       : "Queued…"}
             </p>
-            {live.status !== "completed" && live.status !== "failed" && (
+            {submitting && (live.status === "queued" || live.status === "processing") && (
               <p className="mt-0.5 text-xs text-mute">This updates automatically — no refresh needed.</p>
             )}
           </div>
@@ -755,11 +861,21 @@ function CreateStudio() {
               )}
             </div>
           )}
-          <div className="flex items-center justify-between px-4 py-3">
-            <span className="text-xs text-mute">Saved to your library</span>
-            <Link href="/library" className="text-sm font-medium text-accent hover:brightness-110">
-              Open library →
-            </Link>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+            <span className="text-xs text-mute">
+              {cost ? `${cost.label}${cost.amount !== null ? ` ${formatUsd(cost.amount)}` : ""}` : "Saved to your library"}
+            </span>
+            <div className="flex items-center gap-3">
+              {live.status === "queued" && (
+                <button type="button" disabled={cancelling} onClick={() => void cancelLive()}
+                  className="rounded-lg border border-edge px-2 py-1 text-sm hover:border-faint disabled:opacity-40">
+                  {cancelling ? "Cancelling…" : "Cancel queued job"}
+                </button>
+              )}
+              <Link href="/library" className="text-sm font-medium text-accent hover:brightness-110">
+                Open library →
+              </Link>
+            </div>
           </div>
         </div>
       )}

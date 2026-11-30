@@ -1,3 +1,7 @@
+import { maxMediaBytes, mediaTypes } from "./models/media";
+import type { MediaInput, MediaOptions, MediaRole, SettingField } from "./models/types";
+import type { CostEstimate } from "./providers/types";
+
 export interface ApiGeneration {
   id: string;
   project_id: string | null;
@@ -9,7 +13,7 @@ export interface ApiGeneration {
   generation_type: "image" | "video";
   prompt: string;
   negative_prompt: string | null;
-  input_assets: Array<{ url: string; role: string; contentType?: string }>;
+  input_assets: MediaInput[];
   settings: Record<string, unknown>;
   estimated_cost: number | null;
   actual_cost: number | null;
@@ -23,8 +27,9 @@ export interface ApiGeneration {
   is_favorite: boolean;
 }
 
-export interface ApiModel {
+export interface ApiModel extends MediaOptions {
   id: string;
+  provider: "higgsfield" | "mock";
   label: string;
   blurb: string;
   generationType: "image" | "video";
@@ -42,14 +47,15 @@ export interface ApiModel {
     seed: boolean;
     outputs: readonly number[];
   };
-  mediaRoles: Partial<Record<string, number>>;
-  settings: Record<
-    string,
-    | { type: "enum"; values: readonly string[]; default: string }
-    | { type: "range"; min: number; max: number; default: number; step?: number }
-    | { type: "boolean"; default: boolean }
-    | { type: "integer"; min: number; max: number; optional?: boolean }
-  >;
+  settings: Record<string, SettingField>;
+}
+
+export interface ApiLibraryAsset {
+  id: string;
+  url: string;
+  mimeType: string;
+  generationType: "image" | "video";
+  name: string;
 }
 
 export interface ApiProject {
@@ -144,13 +150,20 @@ export function applyBrand(prompt: string, brand: ApiBrand): string {
   return `[Brand: ${brand.name}. ${parts.join(". ")}]\n\n${prompt}`;
 }
 
+export class ApiRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   const json = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) throw new Error(json.error ?? `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiRequestError(json.error ?? `Request failed (${res.status})`, res.status);
   return json as T;
 }
 
@@ -162,19 +175,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ modelId }),
     }),
-  estimate: (body: unknown) =>
-    request<{
-      estimate: {
-        amountUsd: number;
-        currency: string;
-        breakdown?: string;
-        pricingAsOf?: string;
-        pricingNote?: string;
-      };
-    }>(
-      "/api/generations/estimate",
-      { method: "POST", body: JSON.stringify(body) },
-    ),
+  estimate: (body: unknown, signal?: AbortSignal) =>
+    request<{ estimate: CostEstimate }>("/api/generations/estimate", {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal,
+    }),
   improvePrompt: (body: { prompt: string; generationType: "image" | "video"; brandId?: string }) =>
     request<{ improved: string; backend: "llm" | "rule"; notes: string[] }>(
       "/api/assistant/improve",
@@ -197,14 +203,18 @@ export const api = {
     request<{ assets: Array<{ id: string; url: string | null; mimeType: string | null }> }>(
       `/api/generations/${id}/assets`,
     ),
+  libraryAsset: (id: string) =>
+    request<{ asset: ApiLibraryAsset }>(`/api/media/${encodeURIComponent(id)}`),
+  cancelGeneration: (id: string) =>
+    request<{ generation: ApiGeneration }>(`/api/generations/${id}/cancel`, { method: "POST" }),
   deleteGeneration: (id: string) =>
     request<{ ok: true }>(`/api/generations/${id}`, { method: "DELETE" }),
   toggleFavorite: (id: string) =>
     request<{ is_favorite: boolean }>(`/api/generations/${id}/favorite`, { method: "POST" }),
-  requestUpload: (contentType: string, fileName: string) =>
+  requestUpload: (file: File, contentType: string, role: MediaRole) =>
     request<{ path: string; signedUrl: string; token: string; publicUrl: string; maxBytes: number }>(
       "/api/uploads",
-      { method: "POST", body: JSON.stringify({ contentType, fileName }) },
+      { method: "POST", body: JSON.stringify({ contentType, fileName: file.name.slice(-255), fileSize: file.size, role }) },
     ),
   projects: () => request<{ projects: ApiProject[] }>("/api/projects"),
   createProject: (name: string, description?: string, teamId?: string | null) =>
@@ -316,23 +326,41 @@ export const api = {
     }),
 };
 
-export async function uploadFile(file: File): Promise<string> {
-  const { signedUrl, publicUrl, maxBytes } = await api.requestUpload(file.type, file.name);
-  if (file.size > maxBytes) throw new Error("File is too large (max 100 MB)");
+const FILE_TYPES: Record<string, string> = {
+  jpeg: "image/jpeg", jpg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif",
+  mp4: "video/mp4", mov: "video/quicktime", wav: "audio/wav", mp3: "audio/mpeg",
+};
+
+export async function uploadFile(file: File, role: MediaRole): Promise<{ url: string; contentType: string }> {
+  const types = mediaTypes(role);
+  const contentType = types.includes(file.type)
+    ? file.type
+    : FILE_TYPES[file.name.split(".").pop()?.toLowerCase() ?? ""];
+  if (!contentType || !types.includes(contentType)) throw new Error("Unsupported file type for this input.");
+  if (file.size === 0) throw new Error("This file is empty.");
+  if (file.size > maxMediaBytes(role)) {
+    throw new Error(`The file exceeds the ${Math.round(maxMediaBytes(role) / 1_000_000)} MB input limit.`);
+  }
+  const { signedUrl, publicUrl } = await api.requestUpload(file, contentType, role);
   // The token is embedded in the signed URL — plain PUT with content type.
   const res = await fetch(signedUrl, {
     method: "PUT",
-    headers: { "Content-Type": file.type },
+    headers: { "Content-Type": contentType },
     body: file,
   });
-  if (!res.ok) throw new Error("Upload failed");
-  return publicUrl;
+  if (!res.ok) {
+    if (res.status === 413) throw new Error("The file exceeds the storage limit. Try a smaller export.");
+    throw new Error("Upload failed. Check your connection and try again.");
+  }
+  return { url: publicUrl, contentType };
 }
 
 export function formatUsd(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   const v = Number(n);
-  if (v !== 0 && Math.abs(v) < 0.01) return `$${v.toFixed(4)}`;
+  if (Math.abs(v * 100 - Math.round(v * 100)) > 0.0001) {
+    return `$${v.toFixed(4).replace(/0+$/, "")}`;
+  }
   return `$${v.toFixed(2)}`;
 }
 

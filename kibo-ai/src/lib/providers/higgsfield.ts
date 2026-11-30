@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 /**
  * Higgsfield provider — server-side only.
  *
@@ -34,6 +36,9 @@ export class HiggsfieldError extends Error {
   private static message(status: number, body: unknown): string {
     if (body !== null && typeof body === "object" && !Array.isArray(body)) {
       const detail = (body as Record<string, unknown>).detail;
+      if (detail === "model_unavailable") {
+        return "Higgsfield has not enabled this model for the configured API key. Choose another model or request access in Higgsfield.";
+      }
       if (typeof detail === "string" && detail) return detail;
       const message = (body as Record<string, unknown>).message;
       if (typeof message === "string" && message) return message;
@@ -90,6 +95,7 @@ export function createHiggsfieldProvider(options: HiggsfieldClientOptions): Gene
     method: "GET" | "POST",
     path: string,
     body?: Record<string, unknown>,
+    options: { idempotencyKey?: string; timeoutMs?: number } = {},
   ): Promise<unknown> {
     const url = `${baseUrl}${path}`;
     const response = await fetchImpl(url, {
@@ -97,7 +103,11 @@ export function createHiggsfieldProvider(options: HiggsfieldClientOptions): Gene
       headers: {
         Authorization: auth,
         ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
       },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     const text = await response.text();
@@ -117,12 +127,33 @@ export function createHiggsfieldProvider(options: HiggsfieldClientOptions): Gene
     id: "higgsfield",
 
     async estimateCost(input: CreateGenerationInput): Promise<CostEstimate> {
-      // The platform exposes per-model rates in its catalog; without a live
-      // pricing endpoint call, estimate locally from the model registry so the
-      // UI can always show a number before submit. The registry is imported
-      // lazily to keep the provider decoupled from catalog data.
-      const { estimateModelCost } = await import("../models/registry");
-      return estimateModelCost(input);
+      const { buildPlatformBody, estimateModelCost } = await import("../models/registry");
+      const { endpoint, body } = buildPlatformBody(input);
+      const fallback = estimateModelCost(input);
+      try {
+        const quote = asRecord(await send("POST", `/estimate/${endpoint}`, body, { timeoutMs: 5000 }));
+        const usd = quote.usd;
+        if (typeof usd === "number" || (typeof usd === "string" && /^\d+(\.\d+)?$/.test(usd))) {
+          const parsed = Number(usd);
+          if (Number.isFinite(parsed) && parsed >= 0 && parsed < 1_000_000) {
+            return {
+              amountUsd: Math.round(parsed * 10_000) / 10_000,
+              currency: "USD",
+              source: "higgsfield",
+              pricingNote: "Quote from Higgsfield for these settings. Your final invoice may differ.",
+            };
+          }
+        }
+        // Some endpoints return pricing formulas instead of a numeric quote.
+        return fallback;
+      } catch (error) {
+        if (error instanceof HiggsfieldError && [400, 401, 402, 403, 422].includes(error.status)) {
+          throw error;
+        }
+        // Older endpoints can lack estimates, and transient quote failures
+        // need not block models with a configured catalog rate.
+        return fallback;
+      }
     },
 
     async createGeneration(input: CreateGenerationInput): Promise<QueuedGeneration> {
@@ -132,7 +163,16 @@ export function createHiggsfieldProvider(options: HiggsfieldClientOptions): Gene
       if (!MODEL_ENDPOINT.test(endpoint) || endpoint.includes("..")) {
         throw new HiggsfieldError(400, { detail: "Invalid model endpoint" });
       }
-      const data = asRecord(await send("POST", `/${endpoint}`, body));
+      const options = { idempotencyKey: randomUUID() };
+      let response: unknown;
+      try {
+        response = await send("POST", `/${endpoint}`, body, options);
+      } catch (error) {
+        if (error instanceof HiggsfieldError && error.status < 500) throw error;
+        // Replay the same intent on an ambiguous failure without buying a second clip.
+        response = await send("POST", `/${endpoint}`, body, options);
+      }
+      const data = asRecord(response);
       const providerRequestId = stringField(data, "request_id");
       if (!providerRequestId) {
         throw new HiggsfieldError(502, { detail: "Platform response missing request_id" });

@@ -1,3 +1,5 @@
+import type { MediaDetails } from "../models/types";
+
 /**
  * GenerationProvider — generic interface for AI media providers.
  *
@@ -16,13 +18,9 @@ export type GenerationStatusValue =
   | "failed"
   | "cancelled";
 
-export interface InputAsset {
-  /** Public URL of the uploaded reference media. */
+export interface InputAsset extends MediaDetails {
+  /** URL Higgsfield can read for this request. */
   url: string;
-  /** Role the asset plays for the model (start frame, reference, …). */
-  role: "start" | "end" | "reference" | "video" | "audio";
-  /** MIME type, e.g. "image/png". */
-  contentType?: string;
 }
 
 export interface CreateGenerationInput {
@@ -45,6 +43,7 @@ export interface CostEstimate {
   pricingAsOf?: string;
   /** Clarifies that provider account discounts or later invoice adjustments may differ. */
   pricingNote?: string;
+  source?: "higgsfield" | "catalog";
 }
 
 export interface QueuedGeneration {

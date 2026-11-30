@@ -10,10 +10,12 @@ JSON in the shape `{ "error": "message" }`; validation failures may include an
 | --- | --- | --- |
 | `/api/models` | `GET` | Available model catalog and capabilities. |
 | `/api/uploads` | `POST` | Signed upload URL for supported reference media. |
-| `/api/generations/estimate` | `POST` | Pre-submit USD estimate with breakdown, catalog date, and provider-discount caveat. |
+| `/api/generations/estimate` | `POST` | USD quote for the selected settings. Returns `source: "higgsfield"` for numeric provider quotes or `source: "catalog"` for registry rates. |
 | `/api/generations` | `GET`, `POST` | List or submit generations. Supports filters, pagination, and date range. |
 | `/api/generations/:id` | `GET`, `DELETE` | Poll one generation or delete it and its private outputs. |
 | `/api/generations/:id/assets` | `GET` | Signed URLs for all completed output files. |
+| `/api/generations/:id/cancel` | `POST` | Cancel a queued request as its owner or a team admin. |
+| `/api/media/:assetId` | `GET` | Resolve an accessible library output to a temporary preview URL. |
 | `/api/generations/:id/favorite` | `POST` | Toggle a favorite. |
 | `/api/projects`, `/api/projects/:id` | `GET`, `POST`, `PATCH`, `DELETE` | Project management, including shared-team projects. List responses include generation, active, failed, estimated-cost, and final completed-cost totals. |
 | `/api/brands`, `/api/brands/:id` | `GET`, `POST`, `PATCH`, `DELETE` | Brand profile management. |
@@ -50,12 +52,17 @@ from client code.
 
 ## Cost semantics
 
-`estimated_cost` is the configuration-specific public catalog quote captured
-when the request is submitted. A successful completion copies that locked
-quote into `actual_cost`, `usage_logs`, and the appropriate credit ledger.
-Failed and cancelled requests are not charged. Higgsfield completion payloads
-do not expose an invoice amount, so `actual_cost` is Kibo's final recorded
-provider cost; account discounts or later provider invoice adjustments can
-differ. The Projects page reports both the non-failed quoted total and the
-completed final recorded total. Usage totals correspond to provider usage
-before discounts, not the net invoice due after commitments or credits.
+`estimated_cost` is the provider quote or catalog estimate saved at submission.
+Clients can pass `maxPriceUsd` to reject a higher price with HTTP 409 before
+the provider job is created. After a successful job, `actual_cost` stores the
+saved estimate, and usage and credit ledgers use that amount. The actual
+Higgsfield charge is available in Higgsfield billing.
+
+## Generation inputs
+
+An input asset has a `role` of `start`, `end`, `reference` (image), `video`, or
+`audio`. Pass a reference file's HTTPS `url` or a stored library `assetId`.
+Kibo checks library permissions and signs the URL when it sends the request.
+Pass duration in whole seconds. The catalog defines the valid ranges, media
+roles and prompt requirements for each model. Use either keyframes or mixed
+references in a single request.

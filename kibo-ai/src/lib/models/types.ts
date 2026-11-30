@@ -5,7 +5,36 @@
 
 export type GenerationType = "image" | "video";
 
-export type MediaRole = "start" | "end" | "reference" | "video" | "audio";
+export const MEDIA_ROLES = ["start", "end", "reference", "video", "audio"] as const;
+export type MediaRole = typeof MEDIA_ROLES[number];
+
+export interface MediaDetails {
+  role: MediaRole;
+  contentType?: string;
+  name?: string;
+  durationSeconds?: number;
+}
+
+/** Save a library ID rather than an expiring URL for a private output. */
+export type MediaInput = MediaDetails & (
+  | { url: string; assetId?: never }
+  | { assetId: string; url?: never }
+);
+
+export interface VideoInputs {
+  optionalMediaPrompt?: boolean;
+  endFrameWithoutStart?: boolean;
+  videoSeconds?: { min: number; total: number };
+  audioSeconds?: { min: number; total: number };
+}
+
+export type VideoMode = "prompt" | "frames" | "references";
+
+export interface MediaOptions {
+  mediaRoles: Partial<Record<MediaRole, number>>;
+  videoInputs?: VideoInputs;
+  promptMaxLength?: number;
+}
 
 export type SettingField =
   | { type: "enum"; values: readonly string[]; default: string }
@@ -36,6 +65,8 @@ export interface ModelEndpoints {
   text?: string;
   /** Used when a start frame is attached. */
   image?: string;
+  /** Last frame key for image endpoints (older providers use last_image_url). */
+  endFrameParam?: string;
   /** Used for first/last frame workflows. */
   firstLast?: string;
   /** Used for reference/video/audio-driven workflows. */
@@ -51,6 +82,9 @@ export type VideoPricing = {
   perSecondByDuration?: Record<string, number>;
   /** Mode-specific rates for image/first-frame driven requests. */
   imageInputPerSecondByResolution?: Record<string, number>;
+  /** Output-second prices when the request includes a video reference. */
+  videoInputPerSecondByResolution?: Record<string, number>;
+  extraReferenceImageUsd?: { included: number; each: number };
   /** Multiplier per resolution id (defaults to 1). */
   resolutionMultiplier?: Record<string, number>;
   /** Extra USD per second when audio generation is enabled. */
@@ -64,15 +98,13 @@ export type ImagePricing = {
   perImageByResolution?: Record<string, number>;
 };
 
-export interface ModelDefinition {
+export interface ModelDefinition extends MediaOptions {
   id: string;
   provider: string;
   label: string;
   /** Date the endpoint's pricing was last checked against provider docs. */
   pricingAsOf?: string;
   capabilities: ModelCapabilities;
-  /** Max attachments per role. */
-  mediaRoles: Partial<Record<MediaRole, number>>;
   settings: Record<string, SettingField>;
   endpoints: ModelEndpoints;
   pricing: VideoPricing | ImagePricing;
