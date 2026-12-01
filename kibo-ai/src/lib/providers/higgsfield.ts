@@ -37,7 +37,7 @@ export class HiggsfieldError extends Error {
     if (body !== null && typeof body === "object" && !Array.isArray(body)) {
       const detail = (body as Record<string, unknown>).detail;
       if (detail === "model_unavailable") {
-        return "Higgsfield has not enabled this model for the configured API key. Choose another model or request access in Higgsfield.";
+        return "Higgsfield rejected this request because the model is not available to the connected API account. No generation was started. Check the account's model access, then refresh the quote.";
       }
       if (typeof detail === "string" && detail) return detail;
       const message = (body as Record<string, unknown>).message;

@@ -124,9 +124,12 @@ $0.0375 per output second without a video input and $0.0747 with one.
 [MiniMax H3 Lite reference API](https://open.higgsfield.ai/models/minimax/h3-lite/reference-to-video/api-reference)
 · [Wan 3.0 reference API](https://open.higgsfield.ai/models/alibaba/wan-3.0/reference-to-video/api-reference)
 
-**MAGI-2** produces 1080p at $0.08 per output second and requires access on
-your Higgsfield account. If Higgsfield denies access, choose another model
-from the draft. [MAGI-2 reference API](https://open.higgsfield.ai/models/sand/magi-2/reference-to-video/api-reference)
+**MAGI-2** produces 1080p at $0.08 per output second, with generated audio
+included. Its text, image, and mixed-reference routes are integrated. Kibo
+checks whether the connected Higgsfield account can quote MAGI-2 before enabling
+generation. [MAGI-2 text API](https://open.higgsfield.ai/models/sand/magi-2/text-to-video/api-reference)
+· [image API](https://open.higgsfield.ai/models/sand/magi-2/image-to-video/api-reference)
+· [reference API](https://open.higgsfield.ai/models/sand/magi-2/reference-to-video/api-reference)
 
 ### Cost tracking
 

@@ -265,7 +265,7 @@ export const MODELS: readonly ModelDefinition[] = [
     id: "magi-2",
     provider: "higgsfield",
     label: "MAGI-2",
-    blurb: "1080p with audio · requires Higgsfield account access",
+    blurb: "1080p with audio · $0.08/s · account access checked at quote",
     pricingAsOf: "2026-12-01",
     mediaRoles: { start: 1, end: 1, reference: 10, video: 5, audio: 5 },
     promptMaxLength: 15000,

@@ -561,6 +561,21 @@ function CreateStudio() {
         </section>
       )}
 
+      {type === "video" && modelId === "magi-2" && (
+        <aside className="rounded-2xl border border-accent/30 bg-accent/5 px-4 py-3 text-sm">
+          <p className="font-semibold">MAGI-2 · 1080p · $0.08 per output second</p>
+          <p className="mt-1 text-xs leading-relaxed text-mute">
+            Generated audio is included. Kibo checks the connected Higgsfield account with a
+            quote before enabling Generate.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium">
+            <a href="https://open.higgsfield.ai/models/sand/magi-2/text-to-video/api-reference" className="text-accent underline underline-offset-2">
+              View MAGI-2 API docs
+            </a>
+          </div>
+        </aside>
+      )}
+
       {/* Prompt */}
       <div className="rounded-2xl border border-edge bg-panel p-4">
         {reviewingRetry && (
@@ -806,15 +821,16 @@ function CreateStudio() {
         {currentQuote?.error && (
           <div className="mb-3 space-y-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300" role="alert">
             <p>{currentQuote.error}</p>
-            {modelId === "magi-2" && wan ? (
-              <button type="button" onClick={() => chooseModel(wan)} className="font-medium text-accent">
-                Switch to Wan 3.0
-              </button>
-            ) : (
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {modelId === "magi-2" && wan && (
+                <button type="button" onClick={() => chooseModel(wan)} className="font-medium text-accent">
+                  Switch to Wan 3.0
+                </button>
+              )}
               <button type="button" onClick={() => setQuoteAttempt((n) => n + 1)} className="font-medium text-accent">
                 Refresh quote
               </button>
-            )}
+            </div>
           </div>
         )}
         {error && (
