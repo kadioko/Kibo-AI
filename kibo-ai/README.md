@@ -66,8 +66,8 @@ credentials. Do not commit `.env.local` or any API credentials.
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Settings → API | Client + server Supabase access |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Settings → API | Public anon key |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API | Server jobs (storage copy). Never `NEXT_PUBLIC_` |
-| `HIGGSFIELD_API_KEY_ID` | console.higgsfield.ai | Provider auth (server-only) |
-| `HIGGSFIELD_API_KEY_SECRET` | console.higgsfield.ai | Provider auth (server-only) |
+| `HF_CREDENTIALS` | open.higgsfield.ai | Official TypeScript SDK credentials as `KEY_ID:KEY_SECRET` (server-only; preferred) |
+| `HIGGSFIELD_API_KEY_ID`, `HIGGSFIELD_API_KEY_SECRET` | open.higgsfield.ai | Legacy split credentials (server-only; supported when `HF_CREDENTIALS` is unset) |
 | `HIGGSFIELD_API_BASE_URL` | — | Default `https://api.higgsfield.ai` |
 | `HIGGSFIELD_WEBHOOK_SECRET` | — | Optional Bearer secret for the Higgsfield webhook |
 | `MOCK_PROVIDER_ENABLED` | — | Set `true` for no-cost end-to-end testing |
@@ -130,6 +130,12 @@ checks whether the connected Higgsfield account can quote MAGI-2 before enabling
 generation. [MAGI-2 text API](https://open.higgsfield.ai/models/sand/magi-2/text-to-video/api-reference)
 · [image API](https://open.higgsfield.ai/models/sand/magi-2/image-to-video/api-reference)
 · [reference API](https://open.higgsfield.ai/models/sand/magi-2/reference-to-video/api-reference)
+
+MAGI-2 submissions use Higgsfield's official server-side TypeScript SDK. Kibo
+submits with polling disabled so its job worker can keep status, cancellation,
+and usage accounting in the same lifecycle as other generations. Existing
+`HIGGSFIELD_API_KEY_ID` and `HIGGSFIELD_API_KEY_SECRET` deployments continue to
+work; `HF_CREDENTIALS` is the preferred single-variable format for new setups.
 
 ### Cost tracking
 

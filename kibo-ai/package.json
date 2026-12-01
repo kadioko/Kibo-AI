@@ -11,6 +11,7 @@
     "smoke": "node --env-file=.env.local scripts/smoke-check.mjs"
   },
   "dependencies": {
+    "@higgsfield/client": "0.2.6",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.116.0",
     "@upstash/ratelimit": "^2.1.0",

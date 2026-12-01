@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createHiggsfieldClient } from "@higgsfield/client/v2";
 
 /**
  * Higgsfield provider — server-side only.
@@ -48,11 +49,34 @@ export class HiggsfieldError extends Error {
 }
 
 export interface HiggsfieldClientOptions {
-  keyId: string;
-  keySecret: string;
+  credentials?: string;
+  keyId?: string;
+  keySecret?: string;
   baseUrl: string;
   fetchImpl?: typeof fetch;
+  sdkClientFactory?: HiggsfieldSdkClientFactory;
 }
+
+export interface HiggsfieldSdkClientConfig {
+  credentials?: string;
+  apiKey?: string;
+  apiSecret?: string;
+  baseURL: string;
+  timeout: number;
+  maxRetries: number;
+  headers: Record<string, string>;
+}
+
+export interface HiggsfieldSdkClientLike {
+  subscribe(
+    endpoint: string,
+    options: { input: Record<string, unknown>; withPolling: false },
+  ): Promise<unknown>;
+}
+
+export type HiggsfieldSdkClientFactory = (
+  config: HiggsfieldSdkClientConfig,
+) => HiggsfieldSdkClientLike;
 
 const MODEL_ENDPOINT = /^[a-z0-9][a-z0-9._/-]*$/i;
 
@@ -86,10 +110,44 @@ function stringField(record: Record<string, unknown>, key: string): string | und
   return typeof field === "string" ? field : undefined;
 }
 
+function sdkErrorToHiggsfieldError(error: unknown): HiggsfieldError | null {
+  const record = asRecord(error);
+  const name = stringField(record, "name");
+  const statusCode = record.statusCode ?? record.status;
+  const status = typeof statusCode === "number"
+    ? statusCode
+    : name === "AuthenticationError"
+      ? 401
+      : name === "ValidationError"
+        ? 422
+        : name === "BadInputError"
+          ? 400
+          : null;
+  if (status === null) return null;
+
+  const response = asRecord(record.response);
+  const body = record.responseData ?? response.data ?? {
+    message: error instanceof Error ? error.message : "Higgsfield submission failed",
+  };
+  return new HiggsfieldError(status, body);
+}
+
 export function createHiggsfieldProvider(options: HiggsfieldClientOptions): GenerationProvider {
   const baseUrl = options.baseUrl.replace(/\/$/, "");
   const fetchImpl = options.fetchImpl ?? fetch;
-  const auth = `Key ${options.keyId}:${options.keySecret}`;
+  const credentials = options.credentials?.trim();
+  const keyId = options.keyId?.trim();
+  const keySecret = options.keySecret;
+  const legacyCredentials = keyId && keySecret ? `${keyId}:${keySecret}` : undefined;
+  const apiCredentials = credentials ?? legacyCredentials;
+  if (!apiCredentials || apiCredentials.split(":").length !== 2) {
+    throw new Error("Higgsfield credentials must use KEY_ID:KEY_SECRET format");
+  }
+  const sdkAuth = credentials
+    ? { credentials }
+    : { apiKey: keyId!, apiSecret: keySecret! };
+  const auth = `Key ${apiCredentials}`;
+  const sdkClientFactory = options.sdkClientFactory ?? createHiggsfieldClient;
 
   async function send(
     method: "GET" | "POST",
@@ -163,14 +221,31 @@ export function createHiggsfieldProvider(options: HiggsfieldClientOptions): Gene
       if (!MODEL_ENDPOINT.test(endpoint) || endpoint.includes("..")) {
         throw new HiggsfieldError(400, { detail: "Invalid model endpoint" });
       }
-      const options = { idempotencyKey: randomUUID() };
+      const idempotencyKey = randomUUID();
+      const submit = async (): Promise<unknown> => {
+        if (input.model !== "magi-2") {
+          return send("POST", `/${endpoint}`, body, { idempotencyKey });
+        }
+        const client = sdkClientFactory({
+          ...sdkAuth,
+          baseURL: baseUrl,
+          timeout: 15_000,
+          maxRetries: 0,
+          headers: { "Idempotency-Key": idempotencyKey },
+        });
+        try {
+          return await client.subscribe(endpoint, { input: body, withPolling: false });
+        } catch (error) {
+          throw sdkErrorToHiggsfieldError(error) ?? error;
+        }
+      };
       let response: unknown;
       try {
-        response = await send("POST", `/${endpoint}`, body, options);
+        response = await submit();
       } catch (error) {
         if (error instanceof HiggsfieldError && error.status < 500) throw error;
         // Replay the same intent on an ambiguous failure without buying a second clip.
-        response = await send("POST", `/${endpoint}`, body, options);
+        response = await submit();
       }
       const data = asRecord(response);
       const providerRequestId = stringField(data, "request_id");
@@ -233,11 +308,13 @@ export function createHiggsfieldProvider(options: HiggsfieldClientOptions): Gene
 
 /** Build the server-side provider from environment. Throws if misconfigured. */
 export function higgsfieldFromEnv(fetchImpl?: typeof fetch): GenerationProvider {
+  const credentials = process.env.HF_CREDENTIALS?.trim();
   const keyId = process.env.HIGGSFIELD_API_KEY_ID;
   const keySecret = process.env.HIGGSFIELD_API_KEY_SECRET;
   const baseUrl = process.env.HIGGSFIELD_API_BASE_URL ?? "https://api.higgsfield.ai";
-  if (!keyId || !keySecret) {
-    throw new Error("Missing HIGGSFIELD_API_KEY_ID / HIGGSFIELD_API_KEY_SECRET");
+  if (credentials) {
+    return createHiggsfieldProvider({ credentials, baseUrl, fetchImpl });
   }
+  if (!keyId || !keySecret) throw new Error("Missing HF_CREDENTIALS or Higgsfield API key id/secret");
   return createHiggsfieldProvider({ keyId, keySecret, baseUrl, fetchImpl });
 }

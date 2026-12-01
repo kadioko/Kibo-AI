@@ -57,11 +57,12 @@ export async function GET() {
       });
     }
 
-    const hf = Boolean(process.env.HIGGSFIELD_API_KEY_ID && process.env.HIGGSFIELD_API_KEY_SECRET);
+    const hf = Boolean(process.env.HF_CREDENTIALS?.trim() ||
+      (process.env.HIGGSFIELD_API_KEY_ID && process.env.HIGGSFIELD_API_KEY_SECRET));
     checks.push({
       name: "Higgsfield credentials",
       ok: hf,
-      detail: hf ? "Key id + secret present (server-only)." : "Set HIGGSFIELD_API_KEY_ID/SECRET to generate with real models.",
+      detail: hf ? "Server-side credentials present." : "Set HF_CREDENTIALS or HIGGSFIELD_API_KEY_ID/SECRET to generate with real models.",
     });
 
     const mock = process.env.MOCK_PROVIDER_ENABLED === "true";
