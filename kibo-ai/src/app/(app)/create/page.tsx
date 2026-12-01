@@ -565,8 +565,8 @@ function CreateStudio() {
         <aside className="rounded-2xl border border-accent/30 bg-accent/5 px-4 py-3 text-sm">
           <p className="font-semibold">MAGI-2 · 1080p · $0.08 per output second</p>
           <p className="mt-1 text-xs leading-relaxed text-mute">
-            Generated audio is included. Kibo checks the connected Higgsfield account with a
-            quote before enabling Generate.
+            Generated audio is included. If Higgsfield cannot quote MAGI-2 for this account, Kibo
+            uses its published rate and checks account access when submitting.
           </p>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium">
             <a href="https://open.higgsfield.ai/models/sand/magi-2/text-to-video/api-reference" className="text-accent underline underline-offset-2">

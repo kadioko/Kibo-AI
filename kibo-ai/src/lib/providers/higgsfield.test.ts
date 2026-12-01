@@ -35,12 +35,32 @@ describe("Higgsfield quotes and submission", () => {
     expect(JSON.parse(String(options?.body))).toMatchObject({ duration: 5, resolution: "480P" });
   });
 
-  it("does not turn account access denial into a valid quote", async () => {
+  it("uses MAGI-2's published rate when Higgsfield does not provide an account quote", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json(
       { detail: "model_unavailable" }, { status: 403 },
     ));
-    await expect(providerWith(fetchImpl).estimateCost({ ...input, model: "magi-2" }))
-      .rejects.toMatchObject({ status: 403 });
+    const quote = await providerWith(fetchImpl).estimateCost({
+      ...input,
+      model: "magi-2",
+      settings: { duration: 5, aspectRatio: "16:9", resolution: "1080p", generateAudio: true },
+    });
+    expect(quote).toMatchObject({ amountUsd: 0.4, source: "catalog" });
+    expect(quote.pricingNote).toContain("checks account access when submitting");
+  });
+
+  it("keeps an SDK submission denial clear about credits and model access", async () => {
+    const sdkClientFactory = () => ({
+      async subscribe() {
+        throw Object.assign(new Error("Not enough credits"), {
+          name: "AccountError",
+          statusCode: 403,
+        });
+      },
+    });
+    await expect(providerWith(vi.fn<typeof fetch>(), sdkClientFactory).createGeneration({
+      ...input,
+      model: "magi-2",
+    })).rejects.toThrow("Check the connected account's credits and model access");
   });
 
   it("reuses the same idempotency key and payload after an uncertain submission", async () => {

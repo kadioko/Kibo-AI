@@ -126,9 +126,11 @@ function sdkErrorToHiggsfieldError(error: unknown): HiggsfieldError | null {
   if (status === null) return null;
 
   const response = asRecord(record.response);
-  const body = record.responseData ?? response.data ?? {
-    message: error instanceof Error ? error.message : "Higgsfield submission failed",
-  };
+  const body = status === 403 && name === "AccountError"
+    ? { message: "Higgsfield declined the MAGI-2 submission. Check the connected account's credits and model access; no generation was started." }
+    : record.responseData ?? response.data ?? {
+      message: error instanceof Error ? error.message : "Higgsfield submission failed",
+    };
   return new HiggsfieldError(status, body);
 }
 
@@ -205,6 +207,17 @@ export function createHiggsfieldProvider(options: HiggsfieldClientOptions): Gene
         // Some endpoints return pricing formulas instead of a numeric quote.
         return fallback;
       } catch (error) {
+        if (
+          input.model === "magi-2" &&
+          error instanceof HiggsfieldError &&
+          error.status === 403 &&
+          asRecord(error.body).detail === "model_unavailable"
+        ) {
+          return {
+            ...fallback,
+            pricingNote: `${fallback.pricingNote} The published MAGI-2 rate is used because Higgsfield did not return an account quote; Kibo checks account access when submitting the generation.`,
+          };
+        }
         if (error instanceof HiggsfieldError && [400, 401, 402, 403, 422].includes(error.status)) {
           throw error;
         }

@@ -126,8 +126,9 @@ $0.0375 per output second without a video input and $0.0747 with one.
 
 **MAGI-2** produces 1080p at $0.08 per output second, with generated audio
 included. Its text, image, and mixed-reference routes are integrated. Kibo
-checks whether the connected Higgsfield account can quote MAGI-2 before enabling
-generation. [MAGI-2 text API](https://open.higgsfield.ai/models/sand/magi-2/text-to-video/api-reference)
+uses Higgsfield's numeric quote when available and the published $0.08/second
+rate if the account's estimate route does not return a quote. The SDK then
+checks access when Kibo submits the generation. [MAGI-2 text API](https://open.higgsfield.ai/models/sand/magi-2/text-to-video/api-reference)
 · [image API](https://open.higgsfield.ai/models/sand/magi-2/image-to-video/api-reference)
 · [reference API](https://open.higgsfield.ai/models/sand/magi-2/reference-to-video/api-reference)
 
