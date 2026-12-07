@@ -21,15 +21,15 @@ export const inputAssetSchema = z.union([
 ]);
 
 const generationInput = z.object({
-  provider: z.enum(["higgsfield", "mock"]).default("higgsfield"),
+  provider: z.enum(["higgsfield", "fal", "mock"]).default("higgsfield"),
   model: z.string().min(1).max(128),
   generationType: z.enum(["image", "video"]),
-  prompt: z.string().trim().max(15000).default(""),
+  prompt: z.string().trim().max(20000).default(""),
   negativePrompt: z.string().trim().max(2000).optional(),
   projectId: z.string().uuid().optional(),
   brandId: z.string().uuid().optional(),
   templateId: z.string().uuid().optional(),
-  inputAssets: z.array(inputAssetSchema).max(20).default([]),
+  inputAssets: z.array(inputAssetSchema).max(70).default([]),
   settings: z.record(z.string(), z.unknown()).default({}),
 });
 

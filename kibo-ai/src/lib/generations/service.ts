@@ -283,13 +283,18 @@ async function resolveProviderInput(
 ): Promise<CreateGenerationInput> {
   const inputAssets = await Promise.all(body.inputAssets.map(async (asset) => {
     if (asset.url !== undefined) {
-      if (body.provider === "higgsfield" && new URL(asset.url).protocol !== "https:") {
-        throw httpError(400, "Higgsfield requires HTTPS links for reference files.");
+      if (["higgsfield", "fal"].includes(body.provider) && new URL(asset.url).protocol !== "https:") {
+        throw httpError(400, `${body.provider === "fal" ? "fal" : "Higgsfield"} requires HTTPS links for reference files.`);
       }
       return asset;
     }
     const stored = await getLibraryAsset(db, userId, asset.assetId);
-    return { role: asset.role, url: stored.url, contentType: stored.mimeType ?? undefined };
+    return {
+      role: asset.role,
+      url: stored.url,
+      contentType: stored.mimeType ?? undefined,
+      durationSeconds: asset.durationSeconds,
+    };
   }));
   const problem = mediaError(model, inputAssets, body.generationType === "video");
   if (problem) throw httpError(400, problem);

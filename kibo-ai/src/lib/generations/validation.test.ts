@@ -63,6 +63,27 @@ describe("createGenerationSchema", () => {
     expect(parsed.success).toBe(true);
   });
 
+  it("accepts the fal provider for Happy Wan", () => {
+    const parsed = createGenerationSchema.safeParse({
+      provider: "fal",
+      model: "happy-wan",
+      generationType: "video",
+      prompt: "A cinematic sunset",
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("requires reference video durations for Happy Wan estimates", () => {
+    const request = createGenerationSchema.parse({
+      provider: "fal",
+      model: "happy-wan",
+      generationType: "video",
+      prompt: "Use this motion reference",
+      inputAssets: [{ role: "video", url: "https://example.com/ref.mp4" }],
+    });
+    expect(() => validateGeneration(request)).toThrow(/readable duration/);
+  });
+
   it("rejects inputs that would otherwise be lost in a different provider workflow", () => {
     const request = createGenerationSchema.parse({
       model: "magi-2",

@@ -70,6 +70,7 @@ credentials. Do not commit `.env.local` or any API credentials.
 | `HIGGSFIELD_API_KEY_ID`, `HIGGSFIELD_API_KEY_SECRET` | open.higgsfield.ai | Legacy split credentials (server-only; supported when `HF_CREDENTIALS` is unset) |
 | `HIGGSFIELD_API_BASE_URL` | — | Default `https://api.higgsfield.ai` |
 | `HIGGSFIELD_WEBHOOK_SECRET` | — | Optional Bearer secret for the Higgsfield webhook |
+| `FAL_KEY` | [fal.ai dashboard](https://fal.ai/dashboard/keys) | Server-only API key required for Happy Wan |
 | `MOCK_PROVIDER_ENABLED` | — | Set `true` for no-cost end-to-end testing |
 | `WELCOME_CREDITS_USD` | — | Optional new-user credit grant; defaults to `5` |
 | `ASSISTANT_API_URL`, `ASSISTANT_API_KEY`, `ASSISTANT_MODEL` | — | Optional OpenAI-compatible prompt assistant |
@@ -77,7 +78,7 @@ credentials. Do not commit `.env.local` or any API credentials.
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | — | Optional Stripe credit top-ups and verified webhook |
 | `NEXT_PUBLIC_APP_URL` | — | Used for password-reset links |
 
-Higgsfield credentials never reach the browser: all provider calls go through
+Provider credentials never reach the browser: all calls go through
 `src/lib/providers/*` from API routes.
 
 ## 3. Deploy (Vercel)
@@ -114,7 +115,7 @@ In **Create → Video**, choose a workflow:
 
 Set duration, framing and resolution in the model settings. Wan 3.0 and
 MAGI-2 also offer generated audio and an optional seed. Kibo accepts reference
-videos up to 50 MiB per file, subject to the bucket limit. Model-specific limits
+videos up to 100 MB per file, subject to the Supabase bucket limit. Model-specific limits
 also apply to the number of files and the combined reference duration.
 
 Use **MiniMax H3 Lite** for budget drafts, including keyframes and image or
@@ -137,6 +138,21 @@ submits with polling disabled so its job worker can keep status, cancellation,
 and usage accounting in the same lifecycle as other generations. Existing
 `HIGGSFIELD_API_KEY_ID` and `HIGGSFIELD_API_KEY_SECRET` deployments continue to
 work; `HF_CREDENTIALS` is the preferred single-variable format for new setups.
+
+**Happy Wan** is integrated through fal.ai’s official `alibaba/happy-wan`
+text-to-video, image-to-video and reference-to-video endpoints. It accepts text,
+a start/end image, or mixed reference images, videos and audio. Output durations are 2–45 seconds. Kibo defaults to 480p to keep
+spend low; current fal list pricing is $0.05/s at 480p, $0.10/s at 720p and
+$0.20/s at 1080p. Reference video seconds are billed at the selected resolution
+in addition to the output duration, and are included in Kibo’s estimate. Image
+and audio references have no additional reference-input charge. The current
+fal account concurrency cap starts at two and can rise to 40 as credits are
+purchased; additional jobs queue while slots are busy. This is not unlimited
+parallel generation. Add `FAL_KEY` to the server environment to enable submits.
+[Happy Wan text API](https://fal.ai/models/alibaba/happy-wan/text-to-video) ·
+[image API](https://fal.ai/models/alibaba/happy-wan/image-to-video) ·
+[reference API](https://fal.ai/models/alibaba/happy-wan/reference-to-video) ·
+[fal concurrency FAQ](https://fal.ai/docs/documentation/model-apis/faq)
 
 ### Cost tracking
 
@@ -165,7 +181,7 @@ src/
     login/          sign in / sign up / password reset
   components/       app-shell, generation-card
   lib/
-    providers/      GenerationProvider interface + higgsfield.ts + registry
+    providers/      GenerationProvider interface + Higgsfield, fal and mock providers
     models/         schema-driven model catalog (source of UI truth)
     generations/    validation (zod) + service (DB + provider + storage)
     billing/        personal and team credit ledgers + Stripe integration

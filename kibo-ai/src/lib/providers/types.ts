@@ -19,7 +19,7 @@ export type GenerationStatusValue =
   | "cancelled";
 
 export interface InputAsset extends MediaDetails {
-  /** URL Higgsfield can read for this request. */
+  /** Public HTTPS URL the selected provider can read for this request. */
   url: string;
 }
 

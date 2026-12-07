@@ -29,7 +29,7 @@ export interface ApiGeneration {
 
 export interface ApiModel extends MediaOptions {
   id: string;
-  provider: "higgsfield" | "mock";
+  provider: "higgsfield" | "fal" | "mock";
   label: string;
   blurb: string;
   generationType: "image" | "video";

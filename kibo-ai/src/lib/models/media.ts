@@ -11,7 +11,7 @@ export const ROLE_LABEL: Record<MediaRole, string> = {
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
 export const VIDEO_TYPES = ["video/mp4", "video/quicktime"] as const;
 export const AUDIO_TYPES = ["audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg"] as const;
-export const VIDEO_REFERENCE_MAX_BYTES = 50 * 1024 * 1024;
+export const VIDEO_REFERENCE_MAX_BYTES = 100_000_000;
 
 export function mediaTypes(role: MediaRole): readonly string[] {
   if (role === "video") return VIDEO_TYPES;
@@ -71,9 +71,12 @@ export function mediaError(model: MediaOptions, assets: readonly MediaDetails[],
     ["audio", model.videoInputs?.audioSeconds],
   ] as const) {
     if (!limits) continue;
-    const lengths = assets
-      .filter((asset) => asset.role === role)
+    const selected = assets.filter((asset) => asset.role === role);
+    const lengths = selected
       .flatMap(({ durationSeconds }) => durationSeconds === undefined ? [] : [durationSeconds]);
+    if (limits.requireDuration && lengths.length !== selected.length) {
+      return `${ROLE_LABEL[role]} need a readable duration for this model's price and input limits.`;
+    }
     if (lengths.some((seconds) => seconds < limits.min - 0.05 || seconds > limits.total + 0.05)) {
       return `${ROLE_LABEL[role]} must be ${limits.min}–${limits.total} seconds each.`;
     }

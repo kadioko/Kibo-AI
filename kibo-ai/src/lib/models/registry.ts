@@ -479,6 +479,59 @@ export const MODELS: readonly ModelDefinition[] = [
       seed: true,
     },
   }),
+  // Happy Wan is officially served through fal, not the Higgsfield catalog.
+  // Reference-video seconds are billed separately from output-video seconds.
+  videoModel({
+    id: "happy-wan",
+    provider: "fal",
+    label: "Happy Wan",
+    blurb: "Text, image and mixed references · 480p from $0.05/s",
+    pricingAsOf: "2026-12-07",
+    pricingNote: "fal list pricing. Reference-video seconds are added to output-video seconds; Kibo shows the documented estimate, not a final invoice amount.",
+    mediaRoles: { start: 1, end: 1, reference: 50, video: 10, audio: 10 },
+    promptMaxLength: 20000,
+    videoInputs: {
+      optionalMediaPrompt: true,
+      endFrameWithoutStart: true,
+      videoSeconds: { min: 2, total: 45, requireDuration: true },
+      audioSeconds: { min: 2, total: 45, requireDuration: true },
+    },
+    settings: {
+      aspectRatio: {
+        type: "enum",
+        values: ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        default: "adaptive",
+      },
+      resolution: { type: "enum", values: ["480p", "720p", "1080p"], default: "480p" },
+      duration: { type: "range", min: 2, max: 45, default: 5 },
+      generateAudio: { type: "boolean", default: true },
+    },
+    endpoints: {
+      text: "alibaba/happy-wan/text-to-video",
+      image: "alibaba/happy-wan/image-to-video",
+      imageParam: "start_image_url",
+      endFrameParam: "end_image_url",
+      reference: "alibaba/happy-wan/reference-to-video",
+      referenceImageParam: "reference_image_urls",
+      referenceVideoParam: "reference_video_urls",
+      referenceAudioParam: "reference_audio_urls",
+      settingParams: { generateAudio: "audio" },
+    },
+    pricing: {
+      perSecondUsd: 0.05,
+      perSecondByResolution: { "480p": 0.05, "720p": 0.1, "1080p": 0.2 },
+      videoReferenceInputPerSecondByResolution: { "480p": 0.05, "720p": 0.1, "1080p": 0.2 },
+    },
+    capabilities: {
+      imageToVideo: true,
+      videoToVideo: true,
+      maxReferences: 50,
+      aspectRatios: ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+      resolutions: ["480p", "720p", "1080p"],
+      durations: Array.from({ length: 44 }, (_, index) => index + 2),
+      audioSupport: true,
+    },
+  }),
   // Current public LTX 2.5 Pro rates: 720p $0.12/s, 1080p $0.17/s.
   videoModel({
     id: "ltx-2.5-pro",
@@ -691,7 +744,7 @@ export function buildPlatformBody(input: CreateGenerationInput): {
       body.sound = value === true ? "on" : "off";
       continue;
     }
-    body[toSnake(key)] = value;
+    body[endpoints.settingParams?.[key] ?? toSnake(key)] = value;
   }
   // Outputs count: sent only when the model declares how (e.g. Soul's
   // integer batch_size). Otherwise it prices the estimate but is not sent.
@@ -715,7 +768,7 @@ export function buildPlatformBody(input: CreateGenerationInput): {
       endpoint: endpoints.image,
       body: {
         ...body,
-        ...(start ? { image_url: start } : {}),
+        ...(start ? { [endpoints.imageParam ?? "image_url"]: start } : {}),
         ...(end ? { [endpoints.endFrameParam ?? "last_image_url"]: end } : {}),
       },
     };
@@ -725,16 +778,16 @@ export function buildPlatformBody(input: CreateGenerationInput): {
       endpoint: endpoints.reference,
       body: {
         ...body,
-        ...(refs.length > 0 ? { image_urls: refs } : {}),
-        ...(videos.length > 0 ? { video_urls: videos } : {}),
-        ...(audios.length > 0 ? { audio_urls: audios } : {}),
+        ...(refs.length > 0 ? { [endpoints.referenceImageParam ?? "image_urls"]: refs } : {}),
+        ...(videos.length > 0 ? { [endpoints.referenceVideoParam ?? "video_urls"]: videos } : {}),
+        ...(audios.length > 0 ? { [endpoints.referenceAudioParam ?? "audio_urls"]: audios } : {}),
       },
     };
   }
   if (endpoints.text) {
     return {
       endpoint: endpoints.text,
-      body: refs.length > 0 ? { ...body, image_urls: refs } : body,
+      body: refs.length > 0 ? { ...body, [endpoints.referenceImageParam ?? "image_urls"]: refs } : body,
     };
   }
   const fallback = endpoints.image ?? endpoints.reference ?? endpoints.firstLast;
@@ -769,7 +822,7 @@ export function estimateModelCost(input: CreateGenerationInput): CostEstimate {
       currency: "USD",
       breakdown: `${outputs} image${outputs > 1 ? "s" : ""}${resolution ? ` · ${resolution}` : ""} × $${formatRate(perImage)}`,
       pricingAsOf: model.pricingAsOf ?? PRICING_AS_OF,
-      pricingNote: PRICING_NOTE,
+      pricingNote: model.pricingNote ?? PRICING_NOTE,
       source: "catalog",
     };
   }
@@ -795,18 +848,27 @@ export function estimateModelCost(input: CreateGenerationInput): CostEstimate {
   const audioOn = audioEnabled(settings);
   const audioRate = audioOn ? (pricing.audioPerSecondUsd ?? 0) : 0;
   const rate = baseRate + audioRate;
+  const referenceVideoSeconds = (input.inputAssets ?? [])
+    .filter(({ role }) => role === "video")
+    .reduce((sum, asset) => sum + (asset.durationSeconds ?? 0), 0);
+  const referenceVideoRate = hasVideoInput
+    ? pricing.videoReferenceInputPerSecondByResolution?.[resolution]
+    : undefined;
+  const referenceVideoCost = referenceVideoRate === undefined
+    ? 0
+    : referenceVideoSeconds * referenceVideoRate;
   const referenceImages = (input.inputAssets ?? []).filter(({ role }) => role === "reference").length;
   const extras = pricing.extraReferenceImageUsd;
   const imageFee = extras ? Math.max(0, referenceImages - extras.included) * extras.each : 0;
-  const amount = round4(duration * rate + imageFee);
+  const amount = round4(duration * rate + imageFee + referenceVideoCost);
   const mode = selectVideoMode(input.inputAssets ?? []);
   const modeLabel = mode === "frames" ? " · keyframes" : mode === "references" ? " · references" : "";
   return {
     amountUsd: amount,
     currency: "USD",
-    breakdown: `${duration}s${resolution !== "default" ? ` · ${resolution}` : ""}${modeLabel} × $${formatRate(rate)}/s${imageFee ? ` + $${formatRate(imageFee)} for extra images` : ""}`,
+    breakdown: `${duration}s${resolution !== "default" ? ` · ${resolution}` : ""}${modeLabel} × $${formatRate(rate)}/s${imageFee ? ` + $${formatRate(imageFee)} for extra images` : ""}${referenceVideoCost ? ` + ${referenceVideoSeconds}s reference video × $${formatRate(referenceVideoRate!)}/s` : ""}`,
     pricingAsOf: model.pricingAsOf ?? PRICING_AS_OF,
-    pricingNote: PRICING_NOTE,
+    pricingNote: model.pricingNote ?? PRICING_NOTE,
     source: "catalog",
   };
 }

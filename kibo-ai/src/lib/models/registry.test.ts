@@ -105,6 +105,69 @@ describe("buildPlatformBody", () => {
     });
   });
 
+  it("builds Happy Wan text requests with the fal parameter names", () => {
+    const { endpoint, body } = buildPlatformBody({
+      model: "happy-wan",
+      generationType: "video",
+      prompt: "A cinematic sunset",
+      settings: { duration: 5, resolution: "480p", aspectRatio: "16:9", generateAudio: true },
+    });
+    expect(endpoint).toBe("alibaba/happy-wan/text-to-video");
+    expect(body).toEqual({
+      prompt: "A cinematic sunset",
+      aspect_ratio: "16:9",
+      resolution: "480p",
+      duration: 5,
+      audio: true,
+    });
+  });
+
+  it("routes Happy Wan keyframes and mixed references to their matching endpoints", () => {
+    const frame = buildPlatformBody({
+      model: "happy-wan",
+      generationType: "video",
+      prompt: "Animate the scene",
+      inputAssets: [
+        { role: "start", url: "https://example.com/start.png" },
+        { role: "end", url: "https://example.com/end.png" },
+      ],
+      settings: { duration: 5 },
+    });
+    expect(frame.endpoint).toBe("alibaba/happy-wan/image-to-video");
+    expect(frame.body).toMatchObject({
+      start_image_url: "https://example.com/start.png",
+      end_image_url: "https://example.com/end.png",
+    });
+
+    const endOnly = buildPlatformBody({
+      model: "happy-wan",
+      generationType: "video",
+      prompt: "End on this composition",
+      inputAssets: [{ role: "end", url: "https://example.com/end.png" }],
+      settings: { duration: 5 },
+    });
+    expect(endOnly.endpoint).toBe("alibaba/happy-wan/image-to-video");
+    expect(endOnly.body.end_image_url).toBe("https://example.com/end.png");
+
+    const references = buildPlatformBody({
+      model: "happy-wan",
+      generationType: "video",
+      prompt: "Use all the references",
+      inputAssets: [
+        { role: "reference", url: "https://example.com/look.png" },
+        { role: "video", url: "https://example.com/motion.mp4", durationSeconds: 5 },
+        { role: "audio", url: "https://example.com/sound.wav", durationSeconds: 4 },
+      ],
+      settings: { duration: 5 },
+    });
+    expect(references.endpoint).toBe("alibaba/happy-wan/reference-to-video");
+    expect(references.body).toMatchObject({
+      reference_image_urls: ["https://example.com/look.png"],
+      reference_video_urls: ["https://example.com/motion.mp4"],
+      reference_audio_urls: ["https://example.com/sound.wav"],
+    });
+  });
+
   it("routes a MiniMax last frame without a start frame to image-to-video", () => {
     const { endpoint, body } = buildPlatformBody({
       model: "minimax-h3-lite",
@@ -199,6 +262,25 @@ describe("estimateModelCost", () => {
     expect(text.amountUsd).toBe(0.375);
     expect(image.amountUsd).toBe(0.375);
     expect(video.amountUsd).toBe(0.7465);
+  });
+
+  it("adds Happy Wan reference-video seconds to the output estimate", () => {
+    const text = estimateModelCost({
+      model: "happy-wan",
+      generationType: "video",
+      prompt: "x",
+      settings: { duration: 5, resolution: "480p" },
+    });
+    const referenceVideo = estimateModelCost({
+      model: "happy-wan",
+      generationType: "video",
+      prompt: "x",
+      inputAssets: [{ role: "video", url: "https://example.com/ref.mp4", durationSeconds: 5 }],
+      settings: { duration: 5, resolution: "480p" },
+    });
+    expect(text.amountUsd).toBe(0.25);
+    expect(referenceVideo.amountUsd).toBe(0.5);
+    expect(referenceVideo.breakdown).toContain("5s reference video");
   });
 
   it("lists free mock models for testing", () => {

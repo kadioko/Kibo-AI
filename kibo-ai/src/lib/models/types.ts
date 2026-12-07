@@ -24,8 +24,8 @@ export type MediaInput = MediaDetails & (
 export interface VideoInputs {
   optionalMediaPrompt?: boolean;
   endFrameWithoutStart?: boolean;
-  videoSeconds?: { min: number; total: number };
-  audioSeconds?: { min: number; total: number };
+  videoSeconds?: { min: number; total: number; requireDuration?: boolean };
+  audioSeconds?: { min: number; total: number; requireDuration?: boolean };
 }
 
 export type VideoMode = "prompt" | "frames" | "references";
@@ -67,6 +67,13 @@ export interface ModelEndpoints {
   image?: string;
   /** Last frame key for image endpoints (older providers use last_image_url). */
   endFrameParam?: string;
+  /** Start image parameter for image-to-video endpoints. */
+  imageParam?: string;
+  /** Optional overrides for reference-list and setting parameter names. */
+  referenceImageParam?: string;
+  referenceVideoParam?: string;
+  referenceAudioParam?: string;
+  settingParams?: Record<string, string>;
   /** Used for first/last frame workflows. */
   firstLast?: string;
   /** Used for reference/video/audio-driven workflows. */
@@ -84,6 +91,8 @@ export type VideoPricing = {
   imageInputPerSecondByResolution?: Record<string, number>;
   /** Output-second prices when the request includes a video reference. */
   videoInputPerSecondByResolution?: Record<string, number>;
+  /** Additional price per second of each reference video, when billed separately. */
+  videoReferenceInputPerSecondByResolution?: Record<string, number>;
   extraReferenceImageUsd?: { included: number; each: number };
   /** Multiplier per resolution id (defaults to 1). */
   resolutionMultiplier?: Record<string, number>;
@@ -104,6 +113,8 @@ export interface ModelDefinition extends MediaOptions {
   label: string;
   /** Date the endpoint's pricing was last checked against provider docs. */
   pricingAsOf?: string;
+  /** More specific price disclaimer for provider-specific billing. */
+  pricingNote?: string;
   capabilities: ModelCapabilities;
   settings: Record<string, SettingField>;
   endpoints: ModelEndpoints;

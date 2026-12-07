@@ -65,6 +65,15 @@ export async function GET() {
       detail: hf ? "Server-side credentials present." : "Set HF_CREDENTIALS or HIGGSFIELD_API_KEY_ID/SECRET to generate with real models.",
     });
 
+    const fal = Boolean(process.env.FAL_KEY?.trim());
+    checks.push({
+      name: "fal credentials",
+      ok: fal,
+      detail: fal
+        ? "Server-side credentials present for Happy Wan."
+        : "Set FAL_KEY to enable Happy Wan generations. Estimates remain available without the key.",
+    });
+
     const mock = process.env.MOCK_PROVIDER_ENABLED === "true";
     checks.push({
       name: "Mock provider",
