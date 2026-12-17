@@ -22,7 +22,7 @@ describe("fal Happy Wan provider", () => {
     const provider = createFalProvider({ apiKey: "test-key", fetchImpl });
 
     await expect(provider.createGeneration(input)).resolves.toMatchObject({
-      providerRequestId: `text-to-video:${requestId}`,
+      providerRequestId: `alibaba/happy-wan/text-to-video:${requestId}`,
       status: "queued",
     });
     const [url, options] = fetchImpl.mock.calls[0]!;

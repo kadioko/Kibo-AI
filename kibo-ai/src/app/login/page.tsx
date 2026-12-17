@@ -1,4 +1,5 @@
 import { resetPassword, signIn, signUp } from "@/lib/auth-actions";
+import { SubmitButton } from "./submit-button";
 
 export default async function LoginPage({
   searchParams,
@@ -63,12 +64,7 @@ export default async function LoginPage({
                   className="w-full rounded-xl border border-edge bg-panel-2 px-3 py-2.5 text-sm outline-none placeholder:text-faint focus:border-accent"
                 />
               </label>
-              <button
-                type="submit"
-                className="w-full rounded-xl bg-accent px-3 py-2.5 text-sm font-semibold text-accent-ink transition hover:brightness-110"
-              >
-                Send reset link
-              </button>
+              <SubmitButton label="Send reset link" />
             </form>
           ) : (
             <form action={mode === "signup" ? signUp : signIn} className="space-y-3">
@@ -93,12 +89,7 @@ export default async function LoginPage({
                   className="w-full rounded-xl border border-edge bg-panel-2 px-3 py-2.5 text-sm outline-none placeholder:text-faint focus:border-accent"
                 />
               </label>
-              <button
-                type="submit"
-                className="w-full rounded-xl bg-accent px-3 py-2.5 text-sm font-semibold text-accent-ink transition hover:brightness-110"
-              >
-                {mode === "signup" ? "Create account" : "Log in"}
-              </button>
+              <SubmitButton label={mode === "signup" ? "Create account" : "Log in"} />
             </form>
           )}
         </div>

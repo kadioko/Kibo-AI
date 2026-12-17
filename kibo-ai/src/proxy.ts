@@ -2,6 +2,12 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 export default async function proxy(request: NextRequest) {
+  // The login and confirmation pages must remain reachable when Supabase is
+  // down, including when a browser has an expired session cookie.
+  const pathname = request.nextUrl.pathname;
+  if (pathname === "/login" || pathname.startsWith("/auth/confirm")) {
+    return NextResponse.next({ request });
+  }
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -27,8 +33,6 @@ export default async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
-  const isAuthPage = pathname.startsWith("/login") || pathname.startsWith("/auth/confirm");
   const isPublicAsset =
     pathname.startsWith("/_next") || pathname.startsWith("/api/webhooks");
 
@@ -37,17 +41,11 @@ export default async function proxy(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (!user && !isAuthPage && !isPublicAsset && pathname !== "/") {
+  if (!user && !isPublicAsset && pathname !== "/") {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);
   }
-  if (user && isAuthPage) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
-    return NextResponse.redirect(url);
-  }
-
   return supabaseResponse;
 }
 

@@ -2,12 +2,20 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
-export async function createClient() {
+export async function createClient(options?: { timeoutMs?: number }) {
   const cookieStore = await cookies();
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      ...(options?.timeoutMs ? {
+        global: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, {
+          ...init,
+          signal: init?.signal
+            ? AbortSignal.any([init.signal, AbortSignal.timeout(options.timeoutMs!)])
+            : AbortSignal.timeout(options.timeoutMs!),
+        }) },
+      } : {}),
       cookies: {
         getAll() {
           return cookieStore.getAll();
