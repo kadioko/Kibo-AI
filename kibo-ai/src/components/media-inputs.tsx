@@ -46,9 +46,9 @@ export function MediaInputs({
                   <p className="text-sm font-medium">
                     {ROLE_LABEL[role]} <span className="ml-1 text-xs text-faint">{attached.length}/{limit}</span>
                   </p>
-                  {role === "video" || role === "audio" ? (
+                  {role === "video" || role === "previous" || role === "audio" ? (
                     <p className="mt-0.5 text-xs text-mute">
-                      {role === "video" ? "MP4 or MOV" : "WAV or MP3"} · up to {Math.round(maxMediaBytes(role) / 1_000_000)} MB each
+                      {role === "audio" ? "WAV or MP3" : "MP4 or MOV"} · up to {Math.round(maxMediaBytes(role) / 1_000_000)} MB each
                     </p>
                   ) : null}
                 </div>
@@ -82,7 +82,7 @@ export function MediaInputs({
                     const url = asset.previewUrl ?? asset.url;
                     return (
                       <li key={mediaKey(asset)} className="overflow-hidden rounded-lg border border-edge bg-panel">
-                        {url && (role === "video" ? (
+                        {url && (role === "video" || role === "previous" ? (
                           <video src={url} controls playsInline preload="metadata" className="h-28 w-full bg-black object-contain" />
                         ) : role === "audio" ? (
                           <audio src={url} controls preload="none" className="w-full" />
@@ -131,7 +131,7 @@ function LibraryPicker({
   onClose: () => void;
   onPick: (asset: ApiLibraryAsset) => Promise<void>;
 }) {
-  const type = role === "video" ? "video" : "image";
+  const type = role === "video" || role === "previous" ? "video" : "image";
   const [items, setItems] = useState<ApiGeneration[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<ApiGeneration | null>(null);

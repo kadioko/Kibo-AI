@@ -1,9 +1,9 @@
 /**
- * fal.ai provider for Happy Wan.
+ * fal.ai provider for Happy Wan and Muse Video 2.
  *
  * This module is server-side only. fal credentials must never reach the client.
  * Queue URLs use the model owner/app for polling, even when submission uses an
- * endpoint path such as `text-to-video`.
+ * endpoint path such as `text-to-video` or `continue-video`.
  */
 import type {
   CostEstimate,
@@ -16,10 +16,10 @@ import type {
 } from "./types";
 
 const QUEUE_BASE_URL = "https://queue.fal.run";
-const HAPPY_WAN_ENDPOINT = /^alibaba\/happy-wan\/(text-to-video|image-to-video|reference-to-video)$/;
+const FAL_ENDPOINT = /^(?:alibaba\/happy-wan\/(?:text-to-video|image-to-video|reference-to-video)|meta\/muse-video-2\/(?:text-to-video|image-to-video|reference-to-video|continue-video|video-to-video))$/;
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type HappyWanMode = "text-to-video" | "image-to-video" | "reference-to-video";
+type FalRequestInfo = { modelBase: string; id: string };
 
 export class FalError extends Error {
   constructor(readonly status: number, readonly body: unknown) {
@@ -30,6 +30,7 @@ export class FalError extends Error {
 
 export interface FalProviderOptions {
   apiKey?: string;
+  museApiKey?: string;
   fetchImpl?: typeof fetch;
   /** Test-only override; production defaults to fal's HTTPS queue API. */
   baseUrl?: string;
@@ -62,18 +63,22 @@ function resultError(record: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
-function requestInfo(value: string): { mode: HappyWanMode; id: string } {
-  const separator = value.indexOf(":");
-  const mode = value.slice(0, separator) as HappyWanMode;
+function requestInfo(value: string): FalRequestInfo {
+  const separator = value.lastIndexOf(":");
+  const savedEndpoint = value.slice(0, separator);
+  // Older Happy Wan rows saved just the endpoint mode before the colon.
+  const endpoint = savedEndpoint.includes("/")
+    ? savedEndpoint
+    : `alibaba/happy-wan/${savedEndpoint}`;
   const id = value.slice(separator + 1);
   if (
     separator < 0 ||
-    !["text-to-video", "image-to-video", "reference-to-video"].includes(mode) ||
+    !FAL_ENDPOINT.test(endpoint) ||
     !REQUEST_ID.test(id)
   ) {
     throw new FalError(400, { detail: "Invalid fal request id." });
   }
-  return { mode, id };
+  return { modelBase: endpoint.slice(0, endpoint.lastIndexOf("/")), id };
 }
 
 function mapStatus(status: string): GenerationStatusValue {
@@ -82,6 +87,12 @@ function mapStatus(status: string): GenerationStatusValue {
       return "processing";
     case "COMPLETED":
       return "completed";
+    case "FAILED":
+    case "ERROR":
+      return "failed";
+    case "CANCELLED":
+    case "CANCELED":
+      return "cancelled";
     case "IN_QUEUE":
     default:
       return "queued";
@@ -90,6 +101,7 @@ function mapStatus(status: string): GenerationStatusValue {
 
 export function createFalProvider(options: FalProviderOptions = {}): GenerationProvider {
   const apiKey = options.apiKey?.trim();
+  const museApiKey = options.museApiKey?.trim();
   const fetchImpl = options.fetchImpl ?? fetch;
   const baseUrl = (options.baseUrl ?? QUEUE_BASE_URL).replace(/\/$/, "");
 
@@ -98,11 +110,16 @@ export function createFalProvider(options: FalProviderOptions = {}): GenerationP
     path: string,
     body?: Record<string, unknown>,
   ): Promise<unknown> {
-    if (!apiKey) throw new FalError(503, { detail: "Missing FAL_KEY. Add the server-side fal.ai API key to enable Happy Wan." });
+    const isMuse = path.startsWith("/meta/muse-video-2/");
+    const credential = isMuse ? museApiKey : apiKey;
+    if (!credential) {
+      const variable = isMuse ? "FAL_MUSE_KEY" : "FAL_KEY";
+      throw new FalError(503, { detail: `Missing ${variable}. Add its server-side fal.ai API key to enable ${isMuse ? "Muse Video 2" : "Happy Wan"}.` });
+    }
     const response = await fetchImpl(`${baseUrl}${path}`, {
       method,
       headers: {
-        Authorization: `Key ${apiKey}`,
+        Authorization: `Key ${credential}`,
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -134,8 +151,7 @@ export function createFalProvider(options: FalProviderOptions = {}): GenerationP
     async createGeneration(input: CreateGenerationInput): Promise<QueuedGeneration> {
       const { buildPlatformBody } = await import("../models/registry");
       const { endpoint, body } = buildPlatformBody(input);
-      const match = endpoint.match(HAPPY_WAN_ENDPOINT);
-      if (!match) throw new FalError(400, { detail: "Unsupported fal model endpoint." });
+      if (!FAL_ENDPOINT.test(endpoint)) throw new FalError(400, { detail: "Unsupported fal model endpoint." });
 
       // Do not retry an ambiguous POST: fal does not document an idempotency
       // key for Model API queue submissions, and replaying can buy a second job.
@@ -145,7 +161,7 @@ export function createFalProvider(options: FalProviderOptions = {}): GenerationP
         throw new FalError(502, { detail: "fal submission response did not include a valid request_id." });
       }
       return {
-        providerRequestId: `${match[1]}:${requestId}`,
+        providerRequestId: `${endpoint}:${requestId}`,
         status: mapStatus(typeof data.status === "string" ? data.status : "IN_QUEUE"),
         statusUrl: typeof data.status_url === "string" ? data.status_url : undefined,
         cancelUrl: typeof data.cancel_url === "string" ? data.cancel_url : undefined,
@@ -153,11 +169,17 @@ export function createFalProvider(options: FalProviderOptions = {}): GenerationP
     },
 
     async getGenerationStatus(providerRequestId: string): Promise<ProviderGenerationStatus> {
-      const { id } = requestInfo(providerRequestId);
-      const root = "/alibaba/happy-wan";
-      const statusData = asRecord(await send("GET", `${root}/requests/${id}/status`));
+      const { modelBase, id } = requestInfo(providerRequestId);
+      const statusData = asRecord(await send("GET", `/${modelBase}/requests/${id}/status`));
       const rawStatus = typeof statusData.status === "string" ? statusData.status : "IN_QUEUE";
       const status = mapStatus(rawStatus);
+      if (status === "failed" || status === "cancelled") {
+        return {
+          status,
+          outputUrls: [],
+          error: resultError(statusData) ?? (status === "cancelled" ? "Generation cancelled." : "fal generation failed."),
+        };
+      }
       if (status !== "completed") return { status, outputUrls: [] };
 
       const errorType = typeof statusData.error_type === "string" ? statusData.error_type : "";
@@ -167,7 +189,7 @@ export function createFalProvider(options: FalProviderOptions = {}): GenerationP
       }
       if (statusError) return { status: "failed", outputUrls: [], error: statusError };
 
-      const output = asRecord(await send("GET", `${root}/requests/${id}`));
+      const output = asRecord(await send("GET", `/${modelBase}/requests/${id}`));
       const videoUrl = asRecord(output.video).url;
       if (typeof videoUrl !== "string" || !/^https:\/\//i.test(videoUrl)) {
         return {
@@ -180,8 +202,8 @@ export function createFalProvider(options: FalProviderOptions = {}): GenerationP
     },
 
     async cancelGeneration(providerRequestId: string): Promise<void> {
-      const { id } = requestInfo(providerRequestId);
-      await send("PUT", `/alibaba/happy-wan/requests/${id}/cancel`);
+      const { modelBase, id } = requestInfo(providerRequestId);
+      await send("PUT", `/${modelBase}/requests/${id}/cancel`);
     },
 
     async getModels(): Promise<ProviderModelInfo[]> {
@@ -196,5 +218,9 @@ export function createFalProvider(options: FalProviderOptions = {}): GenerationP
 }
 
 export function falFromEnv(fetchImpl?: typeof fetch): GenerationProvider {
-  return createFalProvider({ apiKey: process.env.FAL_KEY, fetchImpl });
+  return createFalProvider({
+    apiKey: process.env.FAL_KEY,
+    museApiKey: process.env.FAL_MUSE_KEY,
+    fetchImpl,
+  });
 }

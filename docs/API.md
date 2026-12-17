@@ -60,9 +60,12 @@ Higgsfield charge is available in Higgsfield billing.
 
 ## Generation inputs
 
-An input asset has a `role` of `start`, `end`, `reference` (image), `video`, or
-`audio`. Pass a reference file's HTTPS `url` or a stored library `assetId`.
+An input asset has a `role` of `start`, `end`, `reference` (image), `video`,
+`previous` (a clip to continue), or `audio`. Pass a reference file's HTTPS
+`url` or a stored library `assetId`.
 Kibo checks library permissions and signs the URL when it sends the request.
 Pass duration in whole seconds. The catalog defines the valid ranges, media
-roles and prompt requirements for each model. Use either keyframes or mixed
-references in a single request.
+roles and prompt requirements for each model. Kibo keeps keyframes, mixed
+references and continuation clips in distinct workflows. Muse Video 2
+continuation and video editing estimates include both input-video processing
+and generated-video seconds.

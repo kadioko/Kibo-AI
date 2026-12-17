@@ -13,6 +13,7 @@ import type { CostEstimate, CreateGenerationInput } from "../providers/types";
 import { selectVideoMode } from "./media";
 import type {
   ImagePricing,
+  MediaRole,
   ModelDefinition,
   ModelEndpoints,
   VideoPricing,
@@ -532,6 +533,58 @@ export const MODELS: readonly ModelDefinition[] = [
       audioSupport: true,
     },
   }),
+  // Muse Video 2 on fal. Text, image and reference modes are billed at
+  // $0.08/output-second; edit and continuation also bill input-video seconds.
+  videoModel({
+    id: "muse-video-2",
+    provider: "fal",
+    label: "Muse Video 2",
+    blurb: "Native audio · 720p · from $0.08/s",
+    pricingAsOf: "2026-12-17",
+    pricingNote: "fal list pricing checked 2026-12-17. Text, image and reference modes cost $0.08 per output second. Video editing and continuation also cost $0.08 per input-video second.",
+    mediaRoles: { start: 1, reference: 20, video: 5, previous: 1, audio: 5 },
+    promptMaxLength: 10000,
+    videoInputs: {
+      continueVideo: true,
+      videoSeconds: { min: 4, total: 30, requireDuration: true },
+      audioSeconds: { min: 0, total: 30, requireDuration: true },
+    },
+    settings: {
+      aspectRatio: {
+        type: "enum",
+        values: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        default: "16:9",
+      },
+      resolution: { type: "enum", values: ["720p"], default: "720p" },
+      duration: { type: "range", min: 4, max: 30, default: 5 },
+    },
+    endpoints: {
+      text: "meta/muse-video-2/text-to-video",
+      image: "meta/muse-video-2/image-to-video",
+      imageParam: "image_url",
+      reference: "meta/muse-video-2/reference-to-video",
+      referenceImageParam: "reference_image_urls",
+      referenceVideoParam: "video_urls",
+      referenceAudioParam: "reference_audio_urls",
+      continuation: "meta/muse-video-2/continue-video",
+      videoEdit: "meta/muse-video-2/video-to-video",
+    },
+    pricing: {
+      perSecondUsd: 0.08,
+      perSecondByResolution: { "720p": 0.08 },
+      videoInputPerSecondByResolution: { "720p": 0.08 },
+      videoReferenceInputPerSecondByResolution: { "720p": 0.08 },
+    },
+    capabilities: {
+      imageToVideo: true,
+      videoToVideo: true,
+      maxReferences: 20,
+      aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+      resolutions: ["720p"],
+      durations: Array.from({ length: 27 }, (_, index) => index + 4),
+      audioSupport: true,
+    },
+  }),
   // Current public LTX 2.5 Pro rates: 720p $0.12/s, 1080p $0.17/s.
   videoModel({
     id: "ltx-2.5-pro",
@@ -703,7 +756,7 @@ export function parseSettings(
 
 function urlsOf(
   input: CreateGenerationInput,
-  role: "start" | "end" | "reference" | "video" | "audio",
+  role: MediaRole,
 ): string[] {
   return (input.inputAssets ?? []).filter((a) => a.role === role).map((a) => a.url);
 }
@@ -722,6 +775,7 @@ export function buildPlatformBody(input: CreateGenerationInput): {
 
   const start = urlsOf(input, "start")[0];
   const end = urlsOf(input, "end")[0];
+  const previous = urlsOf(input, "previous")[0];
   const refs = urlsOf(input, "reference");
   const videos = urlsOf(input, "video");
   const audios = urlsOf(input, "audio");
@@ -751,6 +805,30 @@ export function buildPlatformBody(input: CreateGenerationInput): {
   if (model.countParam) {
     const n = countOutputs(model, settings);
     if (Number.isFinite(n)) body[model.countParam.bodyKey] = n;
+  }
+
+  if (endpoints.continuation && previous) {
+    return {
+      endpoint: endpoints.continuation,
+      body: {
+        ...body,
+        video_url: previous,
+        ...(refs.length > 0 ? { [endpoints.referenceImageParam ?? "reference_image_urls"]: refs } : {}),
+        ...(audios.length > 0 ? { [endpoints.referenceAudioParam ?? "reference_audio_urls"]: audios } : {}),
+      },
+    };
+  }
+
+  if (endpoints.videoEdit && videos.length > 0) {
+    return {
+      endpoint: endpoints.videoEdit,
+      body: {
+        ...body,
+        [endpoints.referenceVideoParam ?? "video_urls"]: videos,
+        ...(refs.length > 0 ? { [endpoints.referenceImageParam ?? "reference_image_urls"]: refs } : {}),
+        ...(audios.length > 0 ? { [endpoints.referenceAudioParam ?? "reference_audio_urls"]: audios } : {}),
+      },
+    };
   }
 
   if (endpoints.firstLast && (start || end)) {
@@ -798,7 +876,8 @@ export function buildPlatformBody(input: CreateGenerationInput): {
 /** Find a model by any of its platform endpoints. */
 export function getModelByEndpoint(endpoint: string): ModelDefinition {
   const model = MODELS.find((m) =>
-    [m.endpoints.text, m.endpoints.image, m.endpoints.firstLast, m.endpoints.reference].includes(endpoint),
+    [m.endpoints.text, m.endpoints.image, m.endpoints.firstLast, m.endpoints.reference,
+      m.endpoints.continuation, m.endpoints.videoEdit].includes(endpoint),
   );
   if (!model) throw new Error(`Unknown endpoint: ${endpoint}`);
   return model;
@@ -833,7 +912,7 @@ export function estimateModelCost(input: CreateGenerationInput): CostEstimate {
   const hasImageInput = (input.inputAssets ?? []).some((asset) =>
     ["start", "end", "reference"].includes(asset.role),
   );
-  const hasVideoInput = (input.inputAssets ?? []).some(({ role }) => role === "video");
+  const hasVideoInput = (input.inputAssets ?? []).some(({ role }) => role === "video" || role === "previous");
   const videoRate = hasVideoInput ? pricing.videoInputPerSecondByResolution?.[resolution] : undefined;
   const imageRate = hasImageInput
     ? pricing.imageInputPerSecondByResolution?.[resolution] ??
@@ -849,7 +928,7 @@ export function estimateModelCost(input: CreateGenerationInput): CostEstimate {
   const audioRate = audioOn ? (pricing.audioPerSecondUsd ?? 0) : 0;
   const rate = baseRate + audioRate;
   const referenceVideoSeconds = (input.inputAssets ?? [])
-    .filter(({ role }) => role === "video")
+    .filter(({ role }) => role === "video" || role === "previous")
     .reduce((sum, asset) => sum + (asset.durationSeconds ?? 0), 0);
   const referenceVideoRate = hasVideoInput
     ? pricing.videoReferenceInputPerSecondByResolution?.[resolution]

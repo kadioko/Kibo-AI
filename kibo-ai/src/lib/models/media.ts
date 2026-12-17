@@ -5,6 +5,7 @@ export const ROLE_LABEL: Record<MediaRole, string> = {
   end: "End frame",
   reference: "Reference images",
   video: "Reference videos",
+  previous: "Clip to continue",
   audio: "Reference audio",
 };
 
@@ -14,29 +15,32 @@ export const AUDIO_TYPES = ["audio/wav", "audio/x-wav", "audio/wave", "audio/mpe
 export const VIDEO_REFERENCE_MAX_BYTES = 100_000_000;
 
 export function mediaTypes(role: MediaRole): readonly string[] {
-  if (role === "video") return VIDEO_TYPES;
+  if (role === "video" || role === "previous") return VIDEO_TYPES;
   if (role === "audio") return AUDIO_TYPES;
   return IMAGE_TYPES;
 }
 
 export function maxMediaBytes(role: MediaRole): number {
-  if (role === "video") return VIDEO_REFERENCE_MAX_BYTES;
+  if (role === "video" || role === "previous") return VIDEO_REFERENCE_MAX_BYTES;
   if (role === "audio") return 15_000_000;
   return 29_999_999;
 }
 
 export function selectVideoMode(assets: readonly MediaDetails[]): VideoMode {
   if (assets.some(({ role }) => role === "start" || role === "end")) return "frames";
+  if (assets.some(({ role }) => role === "previous")) return "continue";
   return assets.length ? "references" : "prompt";
 }
 
 export function rolesForVideoMode(mode: VideoMode): readonly MediaRole[] {
   if (mode === "frames") return ["start", "end"];
+  if (mode === "continue") return ["previous", "reference", "audio"];
   if (mode === "references") return ["reference", "video", "audio"];
   return [];
 }
 
 export function supportsVideoMode(model: MediaOptions, mode: VideoMode): boolean {
+  if (mode === "continue") return Boolean(model.videoInputs?.continueVideo);
   return mode === "prompt" || rolesForVideoMode(mode).some((role) => Boolean(model.mediaRoles[role]));
 }
 
@@ -71,7 +75,7 @@ export function mediaError(model: MediaOptions, assets: readonly MediaDetails[],
     ["audio", model.videoInputs?.audioSeconds],
   ] as const) {
     if (!limits) continue;
-    const selected = assets.filter((asset) => asset.role === role);
+    const selected = assets.filter((asset) => asset.role === role || (role === "video" && asset.role === "previous"));
     const lengths = selected
       .flatMap(({ durationSeconds }) => durationSeconds === undefined ? [] : [durationSeconds]);
     if (limits.requireDuration && lengths.length !== selected.length) {

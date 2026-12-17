@@ -30,6 +30,8 @@ Variables**.
 | `HIGGSFIELD_API_KEY_ID` | Yes | Higgsfield API credential ID. |
 | `HIGGSFIELD_API_KEY_SECRET` | Yes | Higgsfield API credential secret. |
 | `HIGGSFIELD_API_BASE_URL` | No | Defaults to `https://api.higgsfield.ai`. |
+| `FAL_KEY` | For Happy Wan | Server-only fal API key scoped to `alibaba/happy-wan/*`. |
+| `FAL_MUSE_KEY` | For Muse Video 2 | Optional server-only fal API key scoped to `meta/muse-video-2/*`. Create a separate key because fal model restrictions are immutable after creation. |
 | `NEXT_PUBLIC_APP_URL` | Yes | The canonical app URL, used for password-reset links. |
 | `MOCK_PROVIDER_ENABLED` | No | Set `true` for no-cost end-to-end verification. |
 | `WELCOME_CREDITS_USD` | No | New-user credit grant; defaults to `5`. |

@@ -16,12 +16,13 @@ const VIDEO_MODES: { id: VideoMode; label: string; hint: string }[] = [
   { id: "prompt", label: "Text prompt", hint: "Describe a new shot from scratch." },
   { id: "frames", label: "Keyframes", hint: "Animate a still or guide the shot with an end frame." },
   { id: "references", label: "Mixed references", hint: "Guide the shot with images, motion clips or audio." },
+  { id: "continue", label: "Continue clip", hint: "Continue a clip from its final frame into the next scene." },
 ];
 
 function inspectDuration(url: string, role: MediaRole): Promise<number | undefined> {
-  if (role !== "video" && role !== "audio") return Promise.resolve(undefined);
+  if (role !== "video" && role !== "previous" && role !== "audio") return Promise.resolve(undefined);
   return new Promise((resolve) => {
-    const media = document.createElement(role === "video" ? "video" : "audio");
+    const media = document.createElement(role === "video" || role === "previous" ? "video" : "audio");
     function finish(seconds?: number) {
       clearTimeout(timeout);
       media.onloadedmetadata = null;
@@ -251,8 +252,11 @@ function CreateStudio() {
   const mediaProblem = model && mediaError(model, activeAssets, type === "video");
   const formProblem = mediaProblem ||
     (promptRequired && !composedPrompt.trim() ? "Write a prompt to generate." : null) ||
+    (type === "video" && videoMode === "continue" && !activeAssets.some(({ role }) => role === "previous")
+      ? "Add the clip you want to continue."
+      : null) ||
     (type === "video" && videoMode !== "prompt" && activeAssets.length === 0
-      ? videoMode === "frames" ? "Add a keyframe to continue." : "Add at least one reference to continue."
+      ? videoMode === "frames" ? "Add a keyframe to continue." : videoMode === "continue" ? "Add a clip to continue." : "Add at least one reference to continue."
       : null) ||
     (composedPrompt.trim().length > (model?.promptMaxLength ?? 5000) ? "Shorten the prompt to fit this model." : null);
   const quoteKey = model && !formProblem ? JSON.stringify({
@@ -546,7 +550,7 @@ function CreateStudio() {
       {type === "video" && model && (
         <section className="rounded-2xl border border-edge bg-panel p-4">
           <h2 className="mb-2 text-sm font-semibold">Video workflow</h2>
-          <div className="grid gap-1 rounded-xl bg-panel-2 p-1 sm:grid-cols-3" aria-label="Video workflow">
+          <div className="grid gap-1 rounded-xl bg-panel-2 p-1 sm:grid-cols-4" aria-label="Video workflow">
             {VIDEO_MODES.filter(({ id }) => supportsVideoMode(model, id)).map(({ id, label }) => (
               <button
                 key={id} type="button" aria-pressed={videoMode === id} disabled={uploading}
@@ -573,6 +577,17 @@ function CreateStudio() {
               View MAGI-2 API docs
             </a>
           </div>
+        </aside>
+      )}
+
+      {type === "video" && modelId === "muse-video-2" && (
+        <aside className="rounded-2xl border border-accent/30 bg-accent/5 px-4 py-3 text-sm">
+          <p className="font-semibold">Muse Video 2 · 720p with generated audio · from $0.08/s</p>
+          <p className="mt-1 text-xs leading-relaxed text-mute">
+            Supports text, first-frame images, up to 20 image references, up to 5 video references,
+            up to 5 audio references, clip editing and continuation. Editing and continuation also
+            charge $0.08 per input-video second.
+          </p>
         </aside>
       )}
 

@@ -5,7 +5,7 @@
 
 export type GenerationType = "image" | "video";
 
-export const MEDIA_ROLES = ["start", "end", "reference", "video", "audio"] as const;
+export const MEDIA_ROLES = ["start", "end", "reference", "video", "previous", "audio"] as const;
 export type MediaRole = typeof MEDIA_ROLES[number];
 
 export interface MediaDetails {
@@ -24,11 +24,12 @@ export type MediaInput = MediaDetails & (
 export interface VideoInputs {
   optionalMediaPrompt?: boolean;
   endFrameWithoutStart?: boolean;
+  continueVideo?: boolean;
   videoSeconds?: { min: number; total: number; requireDuration?: boolean };
   audioSeconds?: { min: number; total: number; requireDuration?: boolean };
 }
 
-export type VideoMode = "prompt" | "frames" | "references";
+export type VideoMode = "prompt" | "frames" | "references" | "continue";
 
 export interface MediaOptions {
   mediaRoles: Partial<Record<MediaRole, number>>;
@@ -73,6 +74,10 @@ export interface ModelEndpoints {
   referenceImageParam?: string;
   referenceVideoParam?: string;
   referenceAudioParam?: string;
+  /** Used to continue a source clip into its next scene. */
+  continuation?: string;
+  /** Used to edit/restyle one or more input clips. */
+  videoEdit?: string;
   settingParams?: Record<string, string>;
   /** Used for first/last frame workflows. */
   firstLast?: string;

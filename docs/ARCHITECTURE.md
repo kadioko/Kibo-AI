@@ -12,7 +12,7 @@ Browser
   v
 Next.js app and API routes
   |-- Supabase Auth / Postgres / Storage
-  |-- Higgsfield API / optional mock provider
+  |-- Higgsfield API / fal.ai / optional mock provider
   |-- Stripe (optional credit top-ups)
   `-- Upstash Redis (optional distributed rate limiting)
 ```
@@ -27,7 +27,7 @@ server-side provider code.
 | Application pages | `kibo-ai/src/app/(app)` | Dashboard, Create, Library, projects, brands, templates, usage, teams, models, settings, and protected admin operations. |
 | API routes | `kibo-ai/src/app/api` | Authenticated generation, workspace, billing, assistant, team, diagnostics, and webhook endpoints. |
 | Model registry | `kibo-ai/src/lib/models/registry.ts` | Source of truth for supported models, capabilities, settings, endpoints, and local cost estimates. |
-| Provider interface | `kibo-ai/src/lib/providers` | Provider abstraction and Higgsfield implementation. |
+| Provider interface | `kibo-ai/src/lib/providers` | Provider abstraction with Higgsfield and fal.ai adapters. |
 | Generation service | `kibo-ai/src/lib/generations/service.ts` | Job creation, status refresh, storage copy, signed URLs, and usage logging. |
 | Billing ledger | `kibo-ai/src/lib/billing` | Personal credits, team-wallet funding, generation debits, and Stripe checkout/webhook support. |
 | Admin controls | `kibo-ai/src/lib/admin.ts` | Server-side global-admin authorization, operations overview, and audit-log writes. |

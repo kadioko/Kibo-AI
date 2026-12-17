@@ -70,7 +70,8 @@ credentials. Do not commit `.env.local` or any API credentials.
 | `HIGGSFIELD_API_KEY_ID`, `HIGGSFIELD_API_KEY_SECRET` | open.higgsfield.ai | Legacy split credentials (server-only; supported when `HF_CREDENTIALS` is unset) |
 | `HIGGSFIELD_API_BASE_URL` | — | Default `https://api.higgsfield.ai` |
 | `HIGGSFIELD_WEBHOOK_SECRET` | — | Optional Bearer secret for the Higgsfield webhook |
-| `FAL_KEY` | [fal.ai dashboard](https://fal.ai/dashboard/keys) | Server-only API key required for Happy Wan |
+| `FAL_KEY` | [fal.ai dashboard](https://fal.ai/dashboard/keys) | Server-only fal key scoped to `alibaba/happy-wan/*`. |
+| `FAL_MUSE_KEY` | [fal.ai dashboard](https://fal.ai/dashboard/keys) | Optional server-only fal key scoped to `meta/muse-video-2/*`. |
 | `MOCK_PROVIDER_ENABLED` | — | Set `true` for no-cost end-to-end testing |
 | `WELCOME_CREDITS_USD` | — | Optional new-user credit grant; defaults to `5` |
 | `ASSISTANT_API_URL`, `ASSISTANT_API_KEY`, `ASSISTANT_MODEL` | — | Optional OpenAI-compatible prompt assistant |
@@ -112,6 +113,7 @@ In **Create → Video**, choose a workflow:
   models that support those inputs. Upload files or choose images and clips
   from **From library**. In the Library viewer, **Use in a video** opens a new
   draft with that file attached.
+- **Continue clip** continues a source video from its last frame when supported.
 
 Set duration, framing and resolution in the model settings. Wan 3.0 and
 MAGI-2 also offer generated audio and an optional seed. Kibo accepts reference
@@ -153,6 +155,23 @@ parallel generation. Add `FAL_KEY` to the server environment to enable submits.
 [image API](https://fal.ai/models/alibaba/happy-wan/image-to-video) ·
 [reference API](https://fal.ai/models/alibaba/happy-wan/reference-to-video) ·
 [fal concurrency FAQ](https://fal.ai/docs/documentation/model-apis/faq)
+
+**Muse Video 2** is integrated through fal at 720p, with generated audio and
+4–30 second clips. It supports text prompts, a starting image, up to 20 image
+references, up to 5 video references and up to 5 audio references. Mixed-video
+requests use fal's video-to-video endpoint. Continue clip uses the dedicated
+continuation endpoint. Text, image and reference requests cost $0.08 per output
+second; video editing and continuation add $0.08 per processed input-video
+second. Kibo includes both input and output duration in its estimate. The
+default is a 5-second clip ($0.40 for text/image/reference; continuation/edit
+also includes the input-video charge). Configure a separate server-side
+`FAL_MUSE_KEY` scoped to `meta/muse-video-2/*`; fal locks model restrictions
+after key creation, so the existing Happy Wan key cannot be widened in place.
+[Text API](https://fal.ai/models/meta/muse-video-2/text-to-video/api) ·
+[image API](https://fal.ai/models/meta/muse-video-2/image-to-video/api) ·
+[reference API](https://fal.ai/models/meta/muse-video-2/reference-to-video/api) ·
+[video edit API](https://fal.ai/models/meta/muse-video-2/video-to-video/api) ·
+[continue API](https://fal.ai/models/meta/muse-video-2/continue-video/api)
 
 ### Cost tracking
 
