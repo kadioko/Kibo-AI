@@ -74,6 +74,15 @@ export async function GET() {
         : "Set FAL_KEY to enable Happy Wan generations. Estimates remain available without the key.",
     });
 
+    const muse = Boolean(process.env.FAL_MUSE_KEY?.trim());
+    checks.push({
+      name: "Muse Video 2 credentials",
+      ok: muse,
+      detail: muse
+        ? "Server-side credentials present for Muse Video 2."
+        : "Set FAL_MUSE_KEY to enable Muse Video 2 generations. Estimates remain available without the key.",
+    });
+
     const mock = process.env.MOCK_PROVIDER_ENABLED === "true";
     checks.push({
       name: "Mock provider",

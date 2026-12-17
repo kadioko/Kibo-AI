@@ -267,4 +267,4 @@ a controlled migration; never expose a service-role key to the browser.
 | Credit balance blocks a generation | Fund personal credits through Stripe when configured, or use the mock provider for no-cost verification. Team-project generations require a current team membership and a funded team wallet. |
 | Generation never completes | The current app refreshes provider status while the client polls. Return to the Library or generation screen and inspect the stored provider error. |
 | Output does not display | Confirm `kibo-outputs` exists and is private; the app creates a fresh signed URL when it serializes a generation. |
-| A production check fails | Open Settings → Diagnostics. It reports migration, bucket, provider, assistant, and rate-limiter configuration without exposing secrets. |
+| A production check fails | Open Settings → Diagnostics. It reports migration, bucket, Happy Wan and Muse credentials, assistant, and rate-limiter configuration without exposing secrets. |

@@ -69,6 +69,8 @@ directory, add the environment variables, and deploy from the Vercel UI.
   domain.
 - Open **Settings → Diagnostics** and confirm the database, storage, provider,
   and rate-limiter checks match the intended deployment.
+- Confirm the separate Happy Wan and Muse Video 2 credential checks show as
+  configured when those provider keys are in use.
 - For an authenticated production smoke test, set `SMOKE_BASE_URL`,
   `SMOKE_EMAIL`, and `SMOKE_PASSWORD`, then run `npm run smoke` from
   `kibo-ai/`. The script keeps the session in memory and does not submit a provider job.
